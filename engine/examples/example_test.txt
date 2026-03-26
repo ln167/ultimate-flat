@@ -1,0 +1,18 @@
+# Example test script for test_harness_example
+# Demonstrates: wait, log, set counters, quit
+
+wait 30
+log
+
+set load_factor 0.75
+set load_factor 0.80
+wait 30
+log
+
+set dig_time_ms 1.2
+set dig_time_ms 0.8
+set dig_time_ms 1.5
+wait 30
+log
+
+quit

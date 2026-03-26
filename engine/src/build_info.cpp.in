@@ -1,0 +1,3 @@
+#include "build_info.h"
+const char* ENGINE_BUILD_GIT_HASH = "@GIT_HASH@";
+const char* ENGINE_BUILD_TYPE = "@CMAKE_BUILD_TYPE@";

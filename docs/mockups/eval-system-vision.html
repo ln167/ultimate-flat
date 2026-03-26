@@ -1,0 +1,1162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MFD Visual Evaluation System — Full Vision Mockup</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d0d12;
+    color: #d0d0d8;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* ── Navigation between mockup screens ── */
+  .screen-nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+    background: linear-gradient(135deg, #1a1a2e, #16213e);
+    border-bottom: 2px solid #0f3460;
+    padding: 12px 24px;
+    display: flex; align-items: center; gap: 12px;
+    font-size: 13px;
+  }
+  .screen-nav .title {
+    font-weight: 700; color: #e94560; font-size: 15px; margin-right: 16px;
+    white-space: nowrap;
+  }
+  .screen-nav button {
+    background: #1a1a2e; border: 1px solid #333; color: #aaa;
+    padding: 6px 14px; border-radius: 4px; cursor: pointer;
+    font-size: 12px; transition: all 0.2s;
+  }
+  .screen-nav button:hover { background: #222; color: #fff; border-color: #555; }
+  .screen-nav button.active {
+    background: #0f3460; color: #fff; border-color: #e94560;
+    box-shadow: 0 0 8px rgba(233,69,96,0.3);
+  }
+  .screen-nav .sep { color: #333; margin: 0 4px; }
+
+  /* ── Screens ── */
+  .screen { display: none; padding-top: 60px; min-height: 100vh; }
+  .screen.active { display: block; }
+
+  /* ══════════════════════════════════════════════════
+     SCREEN 1: SCENARIO MENU
+     ══════════════════════════════════════════════════ */
+  .menu-screen {
+    background: linear-gradient(180deg, #0d0d12 0%, #111122 100%);
+    padding: 80px 40px 40px;
+  }
+  .menu-header {
+    text-align: center; margin-bottom: 40px;
+  }
+  .menu-header h1 {
+    font-size: 28px; color: #e94560; font-weight: 300; letter-spacing: 2px;
+    margin-bottom: 8px;
+  }
+  .menu-header .subtitle {
+    color: #666; font-size: 14px;
+  }
+  .menu-header .status-bar {
+    margin-top: 16px; display: flex; justify-content: center; gap: 24px;
+    font-size: 13px;
+  }
+  .menu-header .status-bar .stat {
+    padding: 4px 12px; border-radius: 12px;
+  }
+  .stat-pass { background: rgba(0,200,100,0.15); color: #00c864; }
+  .stat-fail { background: rgba(255,80,80,0.15); color: #ff5050; }
+  .stat-pending { background: rgba(255,180,50,0.15); color: #ffb432; }
+  .stat-new { background: rgba(100,150,255,0.15); color: #6496ff; }
+
+  /* Category sections */
+  .category {
+    margin-bottom: 32px;
+  }
+  .category-header {
+    display: flex; align-items: center; gap: 12px;
+    margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #1a1a2e;
+  }
+  .category-header h2 {
+    font-size: 16px; color: #8888aa; font-weight: 500; letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .category-header .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 8px;
+    background: rgba(100,150,255,0.1); color: #6496ff;
+  }
+
+  /* Scenario cards grid */
+  .scenario-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 12px;
+  }
+  .scenario-card {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    padding: 16px; cursor: pointer; transition: all 0.2s;
+    position: relative; overflow: hidden;
+  }
+  .scenario-card:hover {
+    border-color: #444; background: #1a1a2e;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+  .scenario-card .card-top {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    margin-bottom: 8px;
+  }
+  .scenario-card h3 { font-size: 14px; color: #ddd; font-weight: 600; }
+  .scenario-card .desc { font-size: 12px; color: #777; line-height: 1.5; margin-bottom: 10px; }
+  .scenario-card .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .scenario-card .tag {
+    font-size: 10px; padding: 2px 6px; border-radius: 3px;
+    background: rgba(100,100,150,0.2); color: #8888aa;
+  }
+  .tag-material { background: rgba(139,90,43,0.2); color: #c4873a; }
+  .tag-tool { background: rgba(100,150,255,0.2); color: #6496ff; }
+  .tag-physics { background: rgba(0,200,100,0.2); color: #00c864; }
+
+  /* Status indicators on cards */
+  .card-status {
+    font-size: 11px; padding: 3px 8px; border-radius: 4px; font-weight: 600;
+    white-space: nowrap;
+  }
+  .card-status.pass { background: rgba(0,200,100,0.15); color: #00c864; }
+  .card-status.fail { background: rgba(255,80,80,0.15); color: #ff5050; }
+  .card-status.new { background: rgba(100,150,255,0.15); color: #6496ff; }
+  .card-status.skip { background: rgba(100,100,100,0.15); color: #666; }
+
+  /* Keyboard hints */
+  .key-hints {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 16px; font-size: 12px; color: #555;
+    background: rgba(13,13,18,0.9); padding: 8px 20px; border-radius: 20px;
+    border: 1px solid #222;
+  }
+  .key-hints kbd {
+    display: inline-block; background: #222; color: #aaa; padding: 1px 6px;
+    border-radius: 3px; border: 1px solid #333; font-size: 11px;
+    font-family: monospace; margin: 0 2px;
+  }
+
+  /* ══════════════════════════════════════════════════
+     SCREEN 2: SCENARIO RUNNING (sim viewport)
+     ══════════════════════════════════════════════════ */
+  .sim-screen {
+    background: #19191e;
+    height: 100vh; display: flex; flex-direction: column;
+    padding-top: 52px;
+  }
+  .sim-viewport {
+    flex: 1; position: relative; background: #19191e;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  /* Fake 3D scene rendering */
+  .fake-scene {
+    width: 100%; height: 100%; position: relative;
+  }
+  .fake-scene .ground {
+    position: absolute; bottom: 25%; left: 10%; right: 10%;
+    height: 2px; background: rgba(50,50,60,0.8);
+    transform: perspective(400px) rotateX(60deg);
+  }
+  .fake-scene .grid-lines {
+    position: absolute; bottom: 25%; left: 10%; right: 10%; height: 100px;
+    background: repeating-linear-gradient(
+      90deg, rgba(50,50,60,0.3) 0px, rgba(50,50,60,0.3) 1px, transparent 1px, transparent 40px
+    );
+    transform: perspective(400px) rotateX(60deg);
+    opacity: 0.5;
+  }
+  /* Fake voxel blocks */
+  .voxel-block {
+    position: absolute; border-radius: 2px;
+  }
+  .voxel-stone {
+    background: linear-gradient(135deg, #5a5a6a, #4a4a58);
+    box-shadow: inset -2px -2px 4px rgba(0,0,0,0.3), inset 2px 2px 4px rgba(255,255,255,0.05);
+  }
+  .voxel-wood {
+    background: linear-gradient(135deg, #8B6914, #6B4F10);
+    box-shadow: inset -2px -2px 4px rgba(0,0,0,0.3), inset 2px 2px 4px rgba(255,255,255,0.05);
+  }
+  .fragment {
+    position: absolute; border-radius: 1px;
+    background: linear-gradient(135deg, #666, #555);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.5);
+    animation: scatter 2s ease-out forwards;
+  }
+  @keyframes scatter {
+    0% { opacity: 1; transform: translate(0,0) rotate(0deg); }
+    100% { opacity: 0.6; transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); }
+  }
+
+  /* HUD overlay (matching real app) */
+  .hud-overlay {
+    position: absolute; top: 8px; left: 8px;
+  }
+  .hud-bar {
+    height: 5px; margin-bottom: 4px; border-radius: 1px; opacity: 0.9;
+  }
+  .hud-legend {
+    background: rgba(0,0,0,0.6); padding: 6px 8px; border-radius: 4px;
+    margin-top: 4px; font-size: 10px; line-height: 1.6;
+  }
+  .hud-legend span { margin-right: 4px; }
+
+  /* Scenario info overlay */
+  .scenario-info {
+    position: absolute; top: 8px; right: 8px;
+    background: rgba(0,0,0,0.75); padding: 12px 16px; border-radius: 6px;
+    border: 1px solid #333; max-width: 280px;
+  }
+  .scenario-info h3 { font-size: 13px; color: #e94560; margin-bottom: 6px; }
+  .scenario-info .desc { font-size: 11px; color: #888; line-height: 1.5; margin-bottom: 8px; }
+  .scenario-info .checklist { font-size: 11px; color: #aaa; }
+  .scenario-info .checklist li { margin-bottom: 3px; list-style: none; }
+  .scenario-info .checklist li::before { content: "▸ "; color: #555; }
+  .scenario-info .checklist li.checked::before { content: "✓ "; color: #00c864; }
+
+  /* Progress bar at bottom of viewport */
+  .sim-progress {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    height: 3px; background: #111;
+  }
+  .sim-progress-fill {
+    height: 100%; background: linear-gradient(90deg, #0f3460, #e94560);
+    width: 65%; transition: width 0.3s;
+  }
+
+  /* Frame counter */
+  .frame-counter {
+    position: absolute; bottom: 12px; right: 12px;
+    font-size: 11px; color: #555; font-family: monospace;
+  }
+
+  /* ══════════════════════════════════════════════════
+     SCREEN 3: EVALUATION PROMPT
+     ══════════════════════════════════════════════════ */
+  .eval-screen {
+    background: #0d0d12;
+    min-height: 100vh; padding: 70px 40px 40px;
+    display: flex; gap: 32px;
+  }
+  .eval-left {
+    flex: 1; min-width: 0;
+  }
+  .eval-right {
+    width: 380px; flex-shrink: 0;
+  }
+
+  /* Frozen frame preview */
+  .frozen-preview {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    overflow: hidden; margin-bottom: 16px;
+    aspect-ratio: 16/10;
+    position: relative;
+  }
+  .frozen-preview .frozen-label {
+    position: absolute; top: 8px; left: 8px;
+    background: rgba(233,69,96,0.9); color: white; font-size: 10px;
+    padding: 2px 8px; border-radius: 3px; font-weight: 600;
+    letter-spacing: 1px;
+  }
+  .frozen-preview .fake-scene-small {
+    width: 100%; height: 100%; background: #19191e;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+
+  /* Stats summary */
+  .stats-summary {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .stats-summary h3 { font-size: 13px; color: #888; margin-bottom: 10px; }
+  .stats-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .stat-item {
+    background: #0d0d12; padding: 8px 10px; border-radius: 4px;
+  }
+  .stat-item .label { font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat-item .value { font-size: 16px; color: #ddd; font-weight: 600; font-family: monospace; }
+  .stat-item .unit { font-size: 11px; color: #555; }
+
+  /* Evaluation panel */
+  .eval-panel {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    padding: 20px;
+  }
+  .eval-panel h3 {
+    font-size: 14px; color: #e94560; margin-bottom: 16px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .eval-panel .scenario-name {
+    font-size: 12px; color: #666; margin-bottom: 16px;
+    padding-bottom: 12px; border-bottom: 1px solid #1a1a2e;
+  }
+
+  /* Big verdict buttons */
+  .verdict-buttons {
+    display: flex; gap: 12px; margin-bottom: 20px;
+  }
+  .verdict-btn {
+    flex: 1; padding: 16px; border: 2px solid #333; border-radius: 8px;
+    background: #0d0d12; cursor: pointer; transition: all 0.2s;
+    text-align: center;
+  }
+  .verdict-btn:hover { border-color: #555; }
+  .verdict-btn.selected-pass {
+    border-color: #00c864; background: rgba(0,200,100,0.1);
+    box-shadow: 0 0 12px rgba(0,200,100,0.2);
+  }
+  .verdict-btn.selected-fail {
+    border-color: #ff5050; background: rgba(255,80,80,0.1);
+    box-shadow: 0 0 12px rgba(255,80,80,0.2);
+  }
+  .verdict-btn .icon { font-size: 28px; margin-bottom: 4px; }
+  .verdict-btn .label { font-size: 12px; font-weight: 600; }
+  .pass-btn .icon { color: #00c864; }
+  .pass-btn .label { color: #00c864; }
+  .fail-btn .icon { color: #ff5050; }
+  .fail-btn .label { color: #ff5050; }
+  .skip-btn .icon { color: #666; font-size: 20px; }
+  .skip-btn .label { color: #666; }
+
+  /* Feedback textarea */
+  .feedback-area {
+    margin-bottom: 16px;
+  }
+  .feedback-area label {
+    display: block; font-size: 12px; color: #666; margin-bottom: 6px;
+  }
+  .feedback-area textarea {
+    width: 100%; height: 100px; background: #0d0d12; border: 1px solid #333;
+    border-radius: 6px; color: #ccc; padding: 10px; font-size: 13px;
+    font-family: 'Segoe UI', system-ui, sans-serif; resize: vertical;
+  }
+  .feedback-area textarea:focus {
+    outline: none; border-color: #e94560;
+  }
+  .feedback-area textarea::placeholder { color: #444; }
+
+  /* Quick tags */
+  .quick-tags {
+    margin-bottom: 16px;
+  }
+  .quick-tags label { display: block; font-size: 12px; color: #666; margin-bottom: 6px; }
+  .quick-tags .tags-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .quick-tag {
+    font-size: 11px; padding: 4px 10px; border-radius: 12px;
+    border: 1px solid #333; background: #0d0d12; color: #888;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .quick-tag:hover { border-color: #555; color: #aaa; }
+  .quick-tag.selected { border-color: #e94560; color: #e94560; background: rgba(233,69,96,0.1); }
+
+  /* Submit + nav buttons */
+  .eval-actions {
+    display: flex; gap: 8px; align-items: center;
+  }
+  .btn-primary {
+    flex: 1; padding: 10px 20px; border: none; border-radius: 6px;
+    background: linear-gradient(135deg, #0f3460, #16213e);
+    color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: all 0.2s;
+  }
+  .btn-primary:hover { background: linear-gradient(135deg, #1a4a80, #1c2d52); }
+  .btn-secondary {
+    padding: 10px 16px; border: 1px solid #333; border-radius: 6px;
+    background: transparent; color: #888; font-size: 13px; cursor: pointer;
+  }
+  .btn-secondary:hover { border-color: #555; color: #aaa; }
+
+  /* ══════════════════════════════════════════════════
+     SCREEN 4: SESSION SUMMARY / LOG
+     ══════════════════════════════════════════════════ */
+  .summary-screen {
+    background: #0d0d12;
+    min-height: 100vh; padding: 70px 40px 40px;
+  }
+  .summary-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 24px;
+  }
+  .summary-header h2 { font-size: 20px; color: #ddd; }
+  .summary-header .session-info { font-size: 12px; color: #555; }
+
+  .summary-stats {
+    display: flex; gap: 16px; margin-bottom: 24px;
+  }
+  .summary-stat {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    padding: 16px 24px; text-align: center;
+  }
+  .summary-stat .num { font-size: 32px; font-weight: 700; font-family: monospace; }
+  .summary-stat .lbl { font-size: 11px; color: #666; margin-top: 4px; }
+  .num-pass { color: #00c864; }
+  .num-fail { color: #ff5050; }
+  .num-skip { color: #666; }
+  .num-total { color: #6496ff; }
+
+  /* Feedback log table */
+  .log-table {
+    width: 100%; border-collapse: collapse;
+  }
+  .log-table th {
+    text-align: left; font-size: 11px; color: #555; padding: 8px 12px;
+    border-bottom: 1px solid #222; text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .log-table td {
+    padding: 10px 12px; border-bottom: 1px solid #1a1a2e; font-size: 13px;
+    vertical-align: top;
+  }
+  .log-table tr:hover { background: rgba(20,20,32,0.5); }
+  .log-table .verdict-cell { font-weight: 600; }
+  .log-table .comment-cell { color: #999; font-size: 12px; max-width: 400px; }
+  .log-table .tags-cell .tag {
+    display: inline-block; font-size: 10px; padding: 1px 6px;
+    border-radius: 3px; margin: 1px 2px;
+    background: rgba(100,100,150,0.15); color: #888;
+  }
+
+  /* Export section */
+  .export-section {
+    margin-top: 24px; padding-top: 16px; border-top: 1px solid #222;
+    display: flex; gap: 12px; align-items: center;
+  }
+  .export-section .info {
+    flex: 1; font-size: 12px; color: #555;
+  }
+  .export-section code {
+    background: #141420; padding: 2px 6px; border-radius: 3px;
+    font-size: 11px; color: #e94560;
+  }
+
+  /* ══════════════════════════════════════════════════
+     SCREEN 5: WORKFLOW DIAGRAM
+     ══════════════════════════════════════════════════ */
+  .workflow-screen {
+    background: #0d0d12;
+    min-height: 100vh; padding: 80px 60px 40px;
+  }
+  .workflow-screen h2 {
+    text-align: center; font-size: 20px; color: #ddd; margin-bottom: 8px;
+  }
+  .workflow-screen .subtitle {
+    text-align: center; font-size: 13px; color: #666; margin-bottom: 40px;
+  }
+
+  /* Flow diagram */
+  .flow {
+    display: flex; flex-direction: column; align-items: center; gap: 0;
+    max-width: 700px; margin: 0 auto;
+  }
+  .flow-step {
+    background: #141420; border: 1px solid #222; border-radius: 8px;
+    padding: 16px 24px; width: 100%; max-width: 500px;
+    position: relative;
+  }
+  .flow-step h3 { font-size: 14px; color: #ddd; margin-bottom: 4px; }
+  .flow-step p { font-size: 12px; color: #777; line-height: 1.5; }
+  .flow-step .step-num {
+    position: absolute; left: -32px; top: 50%; transform: translateY(-50%);
+    width: 24px; height: 24px; background: #0f3460; color: #fff;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700;
+  }
+  .flow-arrow {
+    width: 2px; height: 24px; background: #333;
+    position: relative;
+  }
+  .flow-arrow::after {
+    content: "▼"; position: absolute; bottom: -8px; left: 50%;
+    transform: translateX(-50%); color: #333; font-size: 10px;
+  }
+
+  .flow-branch {
+    display: flex; gap: 24px; width: 100%; max-width: 500px;
+    justify-content: center;
+  }
+  .flow-branch .flow-step { flex: 1; max-width: none; }
+
+  /* Actor labels */
+  .actor {
+    display: inline-block; font-size: 10px; padding: 2px 6px;
+    border-radius: 3px; margin-bottom: 6px; font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+  .actor-human { background: rgba(233,69,96,0.15); color: #e94560; }
+  .actor-claude { background: rgba(100,150,255,0.15); color: #6496ff; }
+  .actor-app { background: rgba(0,200,100,0.15); color: #00c864; }
+
+  /* JSON preview */
+  .json-preview {
+    background: #0a0a10; border: 1px solid #1a1a2e; border-radius: 6px;
+    padding: 12px 16px; font-family: 'Cascadia Code', 'Fira Code', monospace;
+    font-size: 11px; line-height: 1.6; color: #888; margin-top: 16px;
+    overflow-x: auto;
+  }
+  .json-preview .key { color: #e94560; }
+  .json-preview .str { color: #00c864; }
+  .json-preview .num { color: #6496ff; }
+  .json-preview .comment { color: #444; font-style: italic; }
+</style>
+</head>
+<body>
+
+<!-- ── Screen Navigation ── -->
+<nav class="screen-nav">
+  <span class="title">MFD Eval System — Vision Mockup</span>
+  <button class="active" onclick="showScreen('menu')">1. Menu</button>
+  <span class="sep">→</span>
+  <button onclick="showScreen('sim')">2. Running</button>
+  <span class="sep">→</span>
+  <button onclick="showScreen('eval')">3. Evaluate</button>
+  <span class="sep">→</span>
+  <button onclick="showScreen('summary')">4. Summary</button>
+  <span class="sep">│</span>
+  <button onclick="showScreen('workflow')">Workflow</button>
+  <span class="sep">│</span>
+  <button onclick="showScreen('json')">Log Format</button>
+</nav>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 1: SCENARIO MENU
+     ══════════════════════════════════════════════════ -->
+<div id="screen-menu" class="screen active menu-screen">
+  <div class="menu-header">
+    <h1>MFD EVALUATION LAB</h1>
+    <div class="subtitle">Visual evaluation of physics scenarios — select one to run</div>
+    <div class="status-bar">
+      <span class="stat stat-pass">3 PASS</span>
+      <span class="stat stat-fail">1 FAIL</span>
+      <span class="stat stat-pending">2 PENDING</span>
+      <span class="stat stat-new">4 NEW</span>
+    </div>
+  </div>
+
+  <!-- Category: Tool Interactions -->
+  <div class="category">
+    <div class="category-header">
+      <h2>Tool-Material Interactions</h2>
+      <span class="badge">5 scenarios</span>
+    </div>
+    <div class="scenario-grid">
+      <div class="scenario-card" onclick="showScreen('sim')">
+        <div class="card-top">
+          <h3>Pickaxe vs Sledgehammer</h3>
+          <span class="card-status pass">PASS</span>
+        </div>
+        <div class="desc">Same stone block, two tools. Sledgehammer should produce wider damage zone with more fragments. Pickaxe concentrates force.</div>
+        <div class="tags">
+          <span class="tag tag-tool">pickaxe</span>
+          <span class="tag tag-tool">sledgehammer</span>
+          <span class="tag tag-material">stone</span>
+          <span class="tag tag-physics">fragmentation</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Shale vs Stone</h3>
+          <span class="card-status pass">PASS</span>
+        </div>
+        <div class="desc">Same pickaxe, different materials. Shale has weak vertical bonds — should break in layers. Stone breaks uniformly.</div>
+        <div class="tags">
+          <span class="tag tag-tool">pickaxe</span>
+          <span class="tag tag-material">shale</span>
+          <span class="tag tag-material">stone</span>
+          <span class="tag tag-physics">anisotropy</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Wedge Splitting</h3>
+          <span class="card-status new">NEW</span>
+        </div>
+        <div class="desc">Sustained outward force from wedge placed in crack. Should gradually propagate fracture and split block.</div>
+        <div class="tags">
+          <span class="tag tag-tool">wedge</span>
+          <span class="tag tag-material">soil</span>
+          <span class="tag tag-physics">sustained force</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Drill Removal</h3>
+          <span class="card-status new">NEW</span>
+        </div>
+        <div class="desc">Drill removes cells along strike direction. Should bore clean hole into stone block.</div>
+        <div class="tags">
+          <span class="tag tag-tool">drill</span>
+          <span class="tag tag-material">stone</span>
+          <span class="tag tag-physics">removal</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Wood Grain Splitting</h3>
+          <span class="card-status fail">LOOKS WRONG</span>
+        </div>
+        <div class="desc">Force perpendicular to grain should split wood easily. Force along grain should barely break it. Expect 7x difference.</div>
+        <div class="tags">
+          <span class="tag tag-tool">pickaxe</span>
+          <span class="tag tag-material">wood</span>
+          <span class="tag tag-physics">anisotropy</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category: Rigid Body -->
+  <div class="category">
+    <div class="category-header">
+      <h2>Rigid Body / Contacts</h2>
+      <span class="badge">3 scenarios</span>
+    </div>
+    <div class="scenario-grid">
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Block Drop &amp; Rest</h3>
+          <span class="card-status pass">PASS</span>
+        </div>
+        <div class="desc">Stone block falls under gravity, settles on ground. Should come to rest cleanly with no jitter or penetration.</div>
+        <div class="tags">
+          <span class="tag tag-physics">gravity</span>
+          <span class="tag tag-physics">contact</span>
+          <span class="tag tag-material">stone</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>4-Block Stack</h3>
+          <span class="card-status pending">PENDING</span>
+        </div>
+        <div class="desc">Four blocks stacked vertically. Must remain stable for 5 seconds. Max drift &lt;5mm, penetration &lt;2mm.</div>
+        <div class="tags">
+          <span class="tag tag-physics">stacking</span>
+          <span class="tag tag-physics">stability</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Boulder Impact</h3>
+          <span class="card-status pending">PENDING</span>
+        </div>
+        <div class="desc">Boulder launched at stack. Should demote struck entity into field, fragments scatter. Bystanders survive.</div>
+        <div class="tags">
+          <span class="tag tag-physics">impact</span>
+          <span class="tag tag-physics">demotion</span>
+          <span class="tag tag-physics">fragmentation</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category: End-to-End -->
+  <div class="category">
+    <div class="category-header">
+      <h2>End-to-End Scenes</h2>
+      <span class="badge">2 scenarios</span>
+    </div>
+    <div class="scenario-grid">
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Scene 1: Carve → Promote → Stack → Impact</h3>
+          <span class="card-status new">NEW</span>
+        </div>
+        <div class="desc">Full lifecycle: carve a piece off outcrop, let it fall, stack blocks, launch boulder. Tests the entire promote/demote pipeline.</div>
+        <div class="tags">
+          <span class="tag tag-physics">full pipeline</span>
+        </div>
+      </div>
+
+      <div class="scenario-card">
+        <div class="card-top">
+          <h3>Scene 2: Stacking Benchmark</h3>
+          <span class="card-status new">NEW</span>
+        </div>
+        <div class="desc">Scripted: 4 blocks settle, boulder impacts mid-stack. Automated checkpoints verify each phase.</div>
+        <div class="tags">
+          <span class="tag tag-physics">scripted</span>
+          <span class="tag tag-physics">benchmark</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="key-hints">
+    <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+    <span><kbd>Enter</kbd> Run scenario</span>
+    <span><kbd>F</kbd> Filter by status</span>
+    <span><kbd>R</kbd> Run all pending</span>
+    <span><kbd>Q</kbd> Quit</span>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 2: SCENARIO RUNNING
+     ══════════════════════════════════════════════════ -->
+<div id="screen-sim" class="screen sim-screen">
+  <div class="sim-viewport">
+    <div class="fake-scene">
+      <!-- Fake ground plane -->
+      <div class="grid-lines"></div>
+      <div class="ground"></div>
+
+      <!-- Large stone block (about to be hit) -->
+      <div class="voxel-block voxel-stone" style="
+        width: 160px; height: 120px; left: 35%; bottom: 28%;
+        border: 1px solid rgba(100,100,120,0.3);
+      "></div>
+
+      <!-- Fragments flying off -->
+      <div class="fragment" style="width:12px; height:10px; left:52%; bottom:42%; --dx:40px; --dy:-60px; --rot:45deg;"></div>
+      <div class="fragment" style="width:8px; height:8px; left:54%; bottom:38%; --dx:55px; --dy:-40px; --rot:-30deg;"></div>
+      <div class="fragment" style="width:14px; height:9px; left:50%; bottom:44%; --dx:30px; --dy:-80px; --rot:60deg;"></div>
+      <div class="fragment" style="width:6px; height:6px; left:53%; bottom:36%; --dx:65px; --dy:-25px; --rot:-60deg;"></div>
+      <div class="fragment" style="width:10px; height:7px; left:51%; bottom:40%; --dx:-20px; --dy:-70px; --rot:90deg;"></div>
+
+      <!-- Impact point indicator -->
+      <div style="
+        position:absolute; left:51%; bottom:39%; width:20px; height:20px;
+        border: 2px solid rgba(233,69,96,0.6); border-radius: 50%;
+        transform: translate(-50%,-50%);
+        animation: pulse 1s ease-in-out infinite;
+      "></div>
+
+      <!-- Entity AABB wireframe (cyan) -->
+      <div style="
+        position:absolute; left:28%; bottom:18%; width:80px; height:60px;
+        border: 1px solid rgba(0,200,255,0.4);
+      "></div>
+
+      <!-- HUD (matching real app) -->
+      <div class="hud-overlay">
+        <div class="hud-bar" style="width:90px; background:#00c864;"></div>
+        <div class="hud-bar" style="width:45px; background:#6496ff;"></div>
+        <div class="hud-bar" style="width:30px; background:#ffb432;"></div>
+        <div class="hud-bar" style="width:15px; background:#ff5050;"></div>
+        <div class="hud-legend">
+          <span style="color:#00c864;">■</span> 7.3ms
+          <span style="color:#6496ff;">■</span> 4.7K bonds
+          <span style="color:#ffb432;">■</span> 3 entities
+          <span style="color:#ff5050;">■</span> 8 events
+        </div>
+      </div>
+
+      <!-- Scenario checklist overlay -->
+      <div class="scenario-info">
+        <h3>Pickaxe vs Sledgehammer</h3>
+        <div class="desc">Strike center of 8³ stone block. Compare fragment count between tools.</div>
+        <ul class="checklist">
+          <li class="checked">Block spawned (8×8×8 stone)</li>
+          <li class="checked">Pickaxe strike applied</li>
+          <li class="checked">20 frames simulated</li>
+          <li>Fragments counted: <span style="color:#6496ff;">38 pick / 115 sledge</span></li>
+        </ul>
+      </div>
+
+      <div class="frame-counter">Frame 20/20 · dt=16.6ms</div>
+    </div>
+
+    <div class="sim-progress"><div class="sim-progress-fill" style="width:100%;"></div></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 3: EVALUATION PROMPT
+     ══════════════════════════════════════════════════ -->
+<div id="screen-eval" class="screen eval-screen">
+  <div class="eval-left">
+    <!-- Frozen frame -->
+    <div class="frozen-preview">
+      <span class="frozen-label">PAUSED — FINAL FRAME</span>
+      <div class="fake-scene-small" style="background:#19191e;">
+        <div style="position:absolute; bottom:25%; left:10%; right:10%; height:1px; background:rgba(50,50,60,0.5);"></div>
+        <div class="voxel-block voxel-stone" style="
+          width: 120px; height: 90px; left: 32%; bottom: 27%;
+          border: 1px solid rgba(100,100,120,0.2);
+        "></div>
+        <div class="fragment" style="width:8px; height:6px; left:50%; bottom:38%; --dx:30px; --dy:-40px; --rot:45deg; animation:none; transform:translate(30px,-40px) rotate(45deg);"></div>
+        <div class="fragment" style="width:6px; height:5px; left:52%; bottom:35%; --dx:40px; --dy:-20px; --rot:-30deg; animation:none; transform:translate(40px,-20px) rotate(-30deg);"></div>
+        <div class="fragment" style="width:10px; height:7px; left:48%; bottom:40%; --dx:-15px; --dy:-55px; --rot:60deg; animation:none; transform:translate(-15px,-55px) rotate(60deg);"></div>
+      </div>
+    </div>
+
+    <!-- Stats from this run -->
+    <div class="stats-summary">
+      <h3>Run Results</h3>
+      <div class="stats-grid">
+        <div class="stat-item">
+          <div class="label">Pickaxe Fragments</div>
+          <div class="value">38</div>
+        </div>
+        <div class="stat-item">
+          <div class="label">Sledge Fragments</div>
+          <div class="value">115</div>
+        </div>
+        <div class="stat-item">
+          <div class="label">Broken Bonds</div>
+          <div class="value">247 <span class="unit">/ 892</span></div>
+        </div>
+        <div class="stat-item">
+          <div class="label">Sim Time</div>
+          <div class="value">0.33<span class="unit">s</span></div>
+        </div>
+        <div class="stat-item">
+          <div class="label">Frame Budget</div>
+          <div class="value">7.3<span class="unit">ms avg</span></div>
+        </div>
+        <div class="stat-item">
+          <div class="label">Gate</div>
+          <div class="value" style="color:#00c864;">PASS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="eval-right">
+    <div class="eval-panel">
+      <h3>Your Evaluation</h3>
+      <div class="scenario-name">Pickaxe vs Sledgehammer on Stone</div>
+
+      <!-- Verdict -->
+      <div class="verdict-buttons">
+        <div class="verdict-btn pass-btn selected-pass" onclick="this.classList.toggle('selected-pass')">
+          <div class="icon">✓</div>
+          <div class="label">LOOKS GOOD</div>
+        </div>
+        <div class="verdict-btn fail-btn" onclick="this.classList.toggle('selected-fail')">
+          <div class="icon">✗</div>
+          <div class="label">LOOKS WRONG</div>
+        </div>
+        <div class="verdict-btn skip-btn">
+          <div class="icon">→</div>
+          <div class="label">SKIP</div>
+        </div>
+      </div>
+
+      <!-- Quick issue tags -->
+      <div class="quick-tags">
+        <label>Quick Tags (click any that apply)</label>
+        <div class="tags-row">
+          <span class="quick-tag">fragments too small</span>
+          <span class="quick-tag">fragments too big</span>
+          <span class="quick-tag">not enough breaking</span>
+          <span class="quick-tag">too much breaking</span>
+          <span class="quick-tag">floaty / no weight</span>
+          <span class="quick-tag">jitter / unstable</span>
+          <span class="quick-tag">penetration</span>
+          <span class="quick-tag selected">looks realistic</span>
+          <span class="quick-tag">wrong direction</span>
+          <span class="quick-tag">too slow</span>
+          <span class="quick-tag">too fast</span>
+        </div>
+      </div>
+
+      <!-- Free-form feedback -->
+      <div class="feedback-area">
+        <label>Notes for Claude (what specifically looks right or wrong?)</label>
+        <textarea placeholder="e.g. 'The sledgehammer fragments are the right size but they fly too far — feels like moon gravity. Pickaxe crack looks perfect though.'"></textarea>
+      </div>
+
+      <!-- Actions -->
+      <div class="eval-actions">
+        <button class="btn-secondary" onclick="showScreen('sim')">↺ Replay</button>
+        <button class="btn-primary" onclick="showScreen('menu')">Submit & Next →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 4: SESSION SUMMARY
+     ══════════════════════════════════════════════════ -->
+<div id="screen-summary" class="screen summary-screen">
+  <div class="summary-header">
+    <h2>Evaluation Session Summary</h2>
+    <div class="session-info">Session: 2026-03-26 14:30 · 10 scenarios reviewed · 8m 42s</div>
+  </div>
+
+  <div class="summary-stats">
+    <div class="summary-stat">
+      <div class="num num-pass">6</div>
+      <div class="lbl">LOOKS GOOD</div>
+    </div>
+    <div class="summary-stat">
+      <div class="num num-fail">2</div>
+      <div class="lbl">LOOKS WRONG</div>
+    </div>
+    <div class="summary-stat">
+      <div class="num num-skip">2</div>
+      <div class="lbl">SKIPPED</div>
+    </div>
+    <div class="summary-stat">
+      <div class="num num-total">10</div>
+      <div class="lbl">TOTAL</div>
+    </div>
+  </div>
+
+  <table class="log-table">
+    <thead>
+      <tr>
+        <th>Scenario</th>
+        <th>Verdict</th>
+        <th>Tags</th>
+        <th>Your Notes</th>
+        <th>Gate</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Pickaxe vs Sledgehammer</td>
+        <td class="verdict-cell" style="color:#00c864;">LOOKS GOOD</td>
+        <td class="tags-cell"><span class="tag">looks realistic</span></td>
+        <td class="comment-cell">Fragment sizes feel right. Sledge breaks wider, pick goes deeper — exactly what I'd expect.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Shale vs Stone</td>
+        <td class="verdict-cell" style="color:#00c864;">LOOKS GOOD</td>
+        <td class="tags-cell"><span class="tag">looks realistic</span></td>
+        <td class="comment-cell">Shale clearly breaks in layers. Nice.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Wood Grain Splitting</td>
+        <td class="verdict-cell" style="color:#ff5050;">LOOKS WRONG</td>
+        <td class="tags-cell">
+          <span class="tag">fragments too small</span>
+          <span class="tag">wrong direction</span>
+        </td>
+        <td class="comment-cell">Cross-grain split looks right but the along-grain hit still produces visible cracks. Should be nearly indestructible in that direction. Also fragments are all tiny — should get long splinters cross-grain, not dust.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Wedge Splitting</td>
+        <td class="verdict-cell" style="color:#00c864;">LOOKS GOOD</td>
+        <td class="tags-cell"><span class="tag">looks realistic</span></td>
+        <td class="comment-cell">Slow propagation looks great. You can see the crack growing over time.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Block Drop &amp; Rest</td>
+        <td class="verdict-cell" style="color:#00c864;">LOOKS GOOD</td>
+        <td class="tags-cell"><span class="tag">looks realistic</span></td>
+        <td class="comment-cell">—</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>4-Block Stack</td>
+        <td class="verdict-cell" style="color:#ff5050;">LOOKS WRONG</td>
+        <td class="tags-cell">
+          <span class="tag">jitter / unstable</span>
+        </td>
+        <td class="comment-cell">Top block wobbles slightly. Not catastrophic but visible. Would look bad in-game.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Boulder Impact</td>
+        <td class="verdict-cell" style="color:#00c864;">LOOKS GOOD</td>
+        <td class="tags-cell"><span class="tag">looks realistic</span></td>
+        <td class="comment-cell">Impact feels heavy. Demotion transition is seamless. Fragments scatter naturally.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+      <tr>
+        <td>Drill Removal</td>
+        <td class="verdict-cell" style="color:#666;">SKIPPED</td>
+        <td class="tags-cell">—</td>
+        <td class="comment-cell">Hard to evaluate with current rendering — need to see the hole.</td>
+        <td style="color:#00c864;">PASS</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="export-section">
+    <div class="info">
+      Session log saved to <code>test_results/eval_sessions/2026-03-26_143000/session.json</code><br>
+      Claude reads this file to know what to fix. Run <kbd>claude</kbd> and say "read the latest eval session."
+    </div>
+    <button class="btn-secondary">Copy Path</button>
+    <button class="btn-primary" style="flex:0;">Export CSV</button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 5: WORKFLOW DIAGRAM
+     ══════════════════════════════════════════════════ -->
+<div id="screen-workflow" class="screen workflow-screen">
+  <h2>Human-in-the-Loop Workflow</h2>
+  <p class="subtitle">How the evaluation system closes the feedback loop between you and Claude</p>
+
+  <div class="flow">
+    <div class="flow-step">
+      <div class="step-num">1</div>
+      <span class="actor actor-claude">CLAUDE</span>
+      <h3>Implements physics change</h3>
+      <p>Tweaks solver params, fracture model, material properties, tool definitions — whatever is needed based on feedback.</p>
+    </div>
+    <div class="flow-arrow"></div>
+
+    <div class="flow-step">
+      <div class="step-num">2</div>
+      <span class="actor actor-claude">CLAUDE</span>
+      <h3>Runs automated tests</h3>
+      <p>82 unit tests + 4 benchmarks. All must pass (gates: force ratios, mass conservation, stability, performance). These are the <em>numerical</em> correctness checks.</p>
+    </div>
+    <div class="flow-arrow"></div>
+
+    <div class="flow-step">
+      <div class="step-num">3</div>
+      <span class="actor actor-app">APP</span>
+      <h3>Builds &amp; launches eval runner</h3>
+      <p><code>mfd_eval --all</code> or <code>mfd_eval --scenario "wood grain"</code>. Runs each scenario, renders it, pauses for evaluation at the end.</p>
+    </div>
+    <div class="flow-arrow"></div>
+
+    <div class="flow-step" style="border-color:#e94560;">
+      <div class="step-num" style="background:#e94560;">4</div>
+      <span class="actor actor-human">YOU</span>
+      <h3>Watch &amp; evaluate each scenario</h3>
+      <p>Does it <em>look</em> right? Click GOOD / WRONG / SKIP. Tag issues. Type notes. This is the part machines can't do — your eye for "does this feel like real rock breaking?"</p>
+    </div>
+    <div class="flow-arrow"></div>
+
+    <div class="flow-step">
+      <div class="step-num">5</div>
+      <span class="actor actor-app">APP</span>
+      <h3>Saves evaluation log</h3>
+      <p>JSON file in <code>test_results/eval_sessions/</code> with your verdicts, tags, notes, plus the automated metrics from the run. Timestamped. Accumulates over time.</p>
+    </div>
+    <div class="flow-arrow"></div>
+
+    <div class="flow-step">
+      <div class="step-num">6</div>
+      <span class="actor actor-claude">CLAUDE</span>
+      <h3>Reads feedback &amp; iterates</h3>
+      <p>You say "read the latest eval session" and Claude gets structured feedback: which scenarios failed visually, what tags you gave, your exact notes. Then goes back to step 1.</p>
+    </div>
+  </div>
+
+  <div style="max-width:500px; margin:32px auto 0; text-align:center;">
+    <p style="font-size:13px; color:#666; line-height:1.6;">
+      <strong style="color:#e94560;">Key insight:</strong> Automated tests catch <em>numerical</em> correctness (force ratios, mass conservation).
+      Visual evaluation catches <em>perceptual</em> correctness (does it look like real rock? do fragments feel heavy?).
+      Both are needed. Neither alone is sufficient.
+    </p>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════
+     SCREEN 6: LOG FORMAT
+     ══════════════════════════════════════════════════ -->
+<div id="screen-json" class="screen" style="background:#0d0d12; min-height:100vh; padding:80px 60px 40px;">
+  <h2 style="font-size:20px; color:#ddd; margin-bottom:8px;">Evaluation Log Format</h2>
+  <p style="font-size:13px; color:#666; margin-bottom:24px;">
+    What Claude reads when you say "check the eval log." One JSON file per session.
+  </p>
+
+  <div class="json-preview" style="max-width:700px;">
+<span class="comment">// test_results/eval_sessions/2026-03-26_143000/session.json</span>
+{
+  <span class="key">"session"</span>: {
+    <span class="key">"timestamp"</span>: <span class="str">"2026-03-26T14:30:00"</span>,
+    <span class="key">"duration_sec"</span>: <span class="num">522</span>,
+    <span class="key">"build"</span>: <span class="str">"Release"</span>,
+    <span class="key">"git_hash"</span>: <span class="str">"a1b2c3d"</span>
+  },
+  <span class="key">"summary"</span>: {
+    <span class="key">"total"</span>: <span class="num">10</span>,
+    <span class="key">"pass"</span>: <span class="num">6</span>,
+    <span class="key">"fail"</span>: <span class="num">2</span>,
+    <span class="key">"skip"</span>: <span class="num">2</span>
+  },
+  <span class="key">"evaluations"</span>: [
+    {
+      <span class="key">"scenario"</span>: <span class="str">"pick_vs_sledge"</span>,
+      <span class="key">"category"</span>: <span class="str">"tool_material"</span>,
+      <span class="key">"verdict"</span>: <span class="str">"pass"</span>,
+      <span class="key">"tags"</span>: [<span class="str">"looks_realistic"</span>],
+      <span class="key">"notes"</span>: <span class="str">"Fragment sizes feel right."</span>,
+      <span class="key">"automated_gate"</span>: <span class="str">"PASS"</span>,
+      <span class="key">"metrics"</span>: {
+        <span class="key">"frags_pick"</span>: <span class="num">38</span>,
+        <span class="key">"frags_sledge"</span>: <span class="num">115</span>,
+        <span class="key">"frame_ms_avg"</span>: <span class="num">7.3</span>
+      }
+    },
+    {
+      <span class="key">"scenario"</span>: <span class="str">"wood_grain"</span>,
+      <span class="key">"category"</span>: <span class="str">"tool_material"</span>,
+      <span class="key">"verdict"</span>: <span class="str">"fail"</span>,
+      <span class="key">"tags"</span>: [<span class="str">"fragments_too_small"</span>, <span class="str">"wrong_direction"</span>],
+      <span class="key">"notes"</span>: <span class="str">"Along-grain hit still produces visible cracks. Should be nearly indestructible. Fragments are all tiny -- should get long splinters cross-grain, not dust."</span>,
+      <span class="key">"automated_gate"</span>: <span class="str">"PASS"</span>,
+      <span class="key">"metrics"</span>: {
+        <span class="key">"frags_perp"</span>: <span class="num">43</span>,
+        <span class="key">"frags_along"</span>: <span class="num">6</span>,
+        <span class="key">"anisotropy_ratio"</span>: <span class="num">7.16</span>
+      }
+    },
+    {
+      <span class="key">"scenario"</span>: <span class="str">"stack_4"</span>,
+      <span class="key">"verdict"</span>: <span class="str">"fail"</span>,
+      <span class="key">"tags"</span>: [<span class="str">"jitter_unstable"</span>],
+      <span class="key">"notes"</span>: <span class="str">"Top block wobbles slightly. Not catastrophic but visible."</span>,
+      <span class="key">"automated_gate"</span>: <span class="str">"PASS"</span>,
+      <span class="comment">  // ↑ Automated says PASS but human eye says it's not good enough</span>
+      <span class="key">"metrics"</span>: {
+        <span class="key">"max_drift_mm"</span>: <span class="num">0.168</span>,
+        <span class="key">"max_pen_mm"</span>: <span class="num">1.132</span>
+      }
+    }
+  ]
+}
+  </div>
+
+  <div style="max-width:700px; margin-top:24px;">
+    <p style="font-size:13px; color:#888; line-height:1.7;">
+      <strong style="color:#e94560;">Notice:</strong> The 4-block stack passes all automated gates (drift=0.168mm &lt; 5mm, pen=1.132mm &lt; 2mm)
+      but the human eye catches a wobble that would look bad in-game. This is <em>exactly</em> why visual evaluation exists —
+      the numbers say "fine" but the perception says "not good enough."
+    </p>
+    <p style="font-size:13px; color:#888; line-height:1.7; margin-top:12px;">
+      Claude reads this log, sees the <code>"jitter_unstable"</code> tag and the note about the top block,
+      and knows to investigate: tighten solver iterations? Increase damping? Add a contact warmstarting pass?
+      The structured tags make it easy to categorize issues programmatically.
+    </p>
+  </div>
+</div>
+
+<style>
+  @keyframes pulse {
+    0%, 100% { opacity: 0.4; transform: translate(-50%,-50%) scale(1); }
+    50% { opacity: 0.8; transform: translate(-50%,-50%) scale(1.3); }
+  }
+</style>
+
+<script>
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.screen-nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById('screen-' + name).classList.add('active');
+  // Highlight correct nav button
+  const buttons = document.querySelectorAll('.screen-nav button');
+  const map = {'menu':0, 'sim':1, 'eval':2, 'summary':3, 'workflow':4, 'json':5};
+  if (map[name] !== undefined) buttons[map[name]].classList.add('active');
+}
+</script>
+
+</body>
+</html>

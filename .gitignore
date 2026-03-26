@@ -1,0 +1,6 @@
+build/
+test_results/
+.vs/
+.cache/
+*.user
+CMakeUserPresets.json
