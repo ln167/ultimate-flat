@@ -7,9 +7,22 @@
 #include "mfd/rigid_body.h"
 #include "mfd/contact.h"
 #include "mfd/events.h"
+#include "mfd/interaction_zone.h"
 #include "mfd/solver_parallel.h"
 #include <memory>
 #include <vector>
+
+// Dispatch point for solver substep.
+// Type-safe: matches the exact signature of solver_substep() in solver.h.
+// See: docs/variant-framework-spec.md Section 6 (Dispatch Points)
+using SolverDispatchFn = void(*)(
+    SolverState& state,
+    BondSystem& bonds,
+    float dt,
+    int num_iterations,
+    SolverWorkers* workers,
+    bool use_simd
+);
 
 struct SimConfig {
     int num_substeps = 10;
@@ -51,9 +64,33 @@ struct Simulation {
     // Written back to cell.damage (uint8_t) after topology changes.
     std::vector<float> cell_damage;
 
+    // Active interaction zone — when set, physics only runs inside this region.
+    // Cells outside the zone are static (inv_mass=0). Bonds, solver, and
+    // connectivity are all scoped to the zone. nullptr = full grid (legacy).
+    std::unique_ptr<InteractionZone> zone;
+
+    // Set after rebuild_bonds() or any topology change that might create
+    // disconnected regions. Consumed by the first substep in step().
+    bool needs_connectivity_scan = false;
+
+    // Solver dispatch point -- variant runner sets this before running.
+    // nullptr = use default solver_substep() from solver.cpp.
+    // Reset to nullptr in init() and after each variant run.
+    // Game code NEVER sets this directly.
+    SolverDispatchFn solver_dispatch = nullptr;
+
     void init(const SimConfig& cfg);
     void rebuild_bonds();
     void step(float dt);
+
+    // Activate a local physics zone around (cx, cy, cz) with given radius.
+    // Generates bonds only within the zone, sets solver inv_mass=0 outside.
+    // Call INSTEAD of rebuild_bonds() for on-demand voxelization.
+    void activate_zone(int cx, int cy, int cz, int radius);
+
+    // Expand an existing zone to include a new center point.
+    // Merges the new region with any existing zone.
+    void expand_zone(int cx, int cy, int cz, int radius);
 
     // Tool interactions
     void chisel(int x, int y, int z); // remove a cell, break its bonds

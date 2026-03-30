@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+struct InteractionZone;
+
 // SoA bond storage — one bond per neighbor pair, stored once (+x, +y, +z direction)
 // Each interior cell participates in 6 bonds but only 3 are stored with it as cell_a
 struct BondSystem {
@@ -24,8 +26,11 @@ struct BondSystem {
 // Forward declarations
 class VoxelGrid;
 
-// Generate bonds from grid: for each solid cell, create bonds to +x, +y, +z solid neighbors
-void generate_bonds(BondSystem& bonds, const VoxelGrid& grid);
+// Generate bonds from grid: for each solid cell, create bonds to +x, +y, +z solid neighbors.
+// If zone is non-null, only bonds where at least one endpoint is inside the zone are created.
+// This keeps the bond count proportional to the zone volume, not the full grid.
+void generate_bonds(BondSystem& bonds, const VoxelGrid& grid,
+                    const InteractionZone* zone = nullptr);
 
 // Derive bond compliance from two materials and cell size
 // k_bond = min(stiffness_a, stiffness_b) * cell_size [N/m]

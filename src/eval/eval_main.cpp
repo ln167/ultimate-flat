@@ -31,6 +31,7 @@ struct RunConfig {
     bool smoke_only = false;
     const char* scenario_id = nullptr;
     const char* category_name = nullptr;
+    int frame_override = 0;  // 0 = use scenario default, >0 = override frame count
 };
 
 static RunConfig parse_args(int argc, char** argv) {
@@ -43,6 +44,8 @@ static RunConfig parse_args(int argc, char** argv) {
             cfg.scenario_id = argv[++i];
         else if (std::strcmp(argv[i], "--category") == 0 && i + 1 < argc)
             cfg.category_name = argv[++i];
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+            cfg.frame_override = std::atoi(argv[++i]);
     }
     return cfg;
 }
@@ -140,6 +143,16 @@ static EvalRecord run_scenario_headless(const ScenarioDef& def) {
         ctx.current_frame = frame + 1;
         if (blocks::any_nan(ctx)) { ctx.abort(RunnerStatus::ABORTED_NAN, "NaN at frame " + std::to_string(frame)); break; }
         if (sim.entities.size() > 500) { ctx.abort(RunnerStatus::ABORTED_BLOWUP, "Entity blowup"); break; }
+        // Debug: log entity state around the action
+        if (!sim.entities.empty() && (frame % 10 == 0 || frame == 11 || frame == 12)) {
+            LOG_INFO("  frame {}: {} entities", frame, sim.entities.size());
+            for (size_t ei = 0; ei < std::min(sim.entities.size(), (size_t)3); ei++) {
+                const auto& e = sim.entities[ei];
+                LOG_INFO("    ent{}: pos=({:.3f},{:.3f},{:.3f}) vel=({:.2f},{:.2f},{:.2f})",
+                         e.entity_id, e.position.x, e.position.y, e.position.z,
+                         e.velocity.x, e.velocity.y, e.velocity.z);
+            }
+        }
         sim.events.clear();
     }
 
@@ -181,8 +194,8 @@ static int run_headless(const RunConfig& cfg) {
 #include <SDL3/SDL_main.h>
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_impl_sdlrenderer3.h"
-#include "render/sim_render.h"
+#include "render/gpu_renderer.h"
+#include "render/imgui_gpu_backend.h"
 
 enum class EvalState {
     MENU,
@@ -205,14 +218,18 @@ static int run_visual(const RunConfig& cfg) {
         return 1;
     }
 
-    constexpr int WIN_W = 1280;
-    constexpr int WIN_H = 800;
+    constexpr int WIN_W = 1920;
+    constexpr int WIN_H = 1080;
 
     SDL_Window* window = SDL_CreateWindow("MFD Eval Runner", WIN_W, WIN_H, SDL_WINDOW_RESIZABLE);
     if (!window) { LOG_ERROR("SDL_CreateWindow: {}", SDL_GetError()); return 1; }
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
-    if (!renderer) { LOG_ERROR("SDL_CreateRenderer: {}", SDL_GetError()); return 1; }
+    // GPU renderer init
+    GPURenderer gpu = {};
+    if (!gpu_init(gpu, window, "shaders/compiled")) {
+        LOG_ERROR("gpu_init failed");
+        return 1;
+    }
 
     // ImGui init
     IMGUI_CHECKVERSION();
@@ -221,14 +238,13 @@ static int run_visual(const RunConfig& cfg) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
 
-    // Darken the style to match our aesthetic
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 4.0f;
     style.FrameRounding = 3.0f;
     style.Colors[ImGuiCol_WindowBg] = ImVec4(0.08f, 0.08f, 0.10f, 0.95f);
 
-    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
-    ImGui_ImplSDLRenderer3_Init(renderer);
+    ImGui_ImplSDL3_InitForOther(window);
+    ImGuiGPU_Init(gpu.device, window);
 
     // State
     auto scenarios = select_scenarios(cfg);
@@ -251,11 +267,11 @@ static int run_visual(const RunConfig& cfg) {
     PendingVerdict pending;
     bool screenshot_taken = false;
 
-    auto start_scenario = [&](int idx) {
+    // Reset simulation without touching camera
+    auto reset_scenario = [&](int idx) {
         current_scenario_idx = idx;
         const ScenarioDef& def = *scenarios[idx];
 
-        // Init simulation
         SimConfig sim_cfg;
         sim_cfg.grid_dim = 32;
         sim_cfg.cell_size = 0.05f;
@@ -273,15 +289,8 @@ static int run_visual(const RunConfig& cfg) {
         if (def.warmup_frames > 0) blocks::step_frames(ctx, def.warmup_frames);
         warmup_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-        // Extract initial mesh
         extract_surface_mesh(grid_mesh, sim.grid);
-
-        // Position camera to view the scene
-        float ge = sim.config.cell_size * sim.config.grid_dim;
-        cam.target = {ge * 0.5f, ge * 0.25f, ge * 0.5f};
-        cam.dist = ge * 1.5f;
-        cam.yaw = 0.8f;
-        cam.pitch = 0.5f;
+        gpu_upload_grid_mesh(gpu, grid_mesh);
 
         run_frame = 0;
         sim_ms = 0;
@@ -290,8 +299,60 @@ static int run_visual(const RunConfig& cfg) {
         LOG_INFO("visual: running {} ({})", def.name, def.id);
     };
 
+    // Start a new scenario (reset sim + position camera)
+    auto start_scenario = [&](int idx) {
+        reset_scenario(idx);
+        const ScenarioDef& def = *scenarios[idx];
+
+        // Position camera to frame the content
+        float cs = sim.config.cell_size;
+        int dim = sim.config.grid_dim;
+        Vec3 content_min = {(float)dim * cs, (float)dim * cs, (float)dim * cs};
+        Vec3 content_max = {0, 0, 0};
+        bool found_solid = false;
+        for (int z = 0; z < dim; z++)
+            for (int y = 0; y < dim; y++)
+                for (int x = 0; x < dim; x++) {
+                    if (is_solid(static_cast<MaterialId>(sim.grid.get(x,y,z).material_id))) {
+                        Vec3 p = {x * cs, y * cs, z * cs};
+                        content_min.x = std::min(content_min.x, p.x);
+                        content_min.y = std::min(content_min.y, p.y);
+                        content_min.z = std::min(content_min.z, p.z);
+                        content_max.x = std::max(content_max.x, p.x + cs);
+                        content_max.y = std::max(content_max.y, p.y + cs);
+                        content_max.z = std::max(content_max.z, p.z + cs);
+                        found_solid = true;
+                    }
+                }
+        if (found_solid) {
+            cam.target = {
+                (content_min.x + content_max.x) * 0.5f,
+                (content_min.y + content_max.y) * 0.35f,
+                (content_min.z + content_max.z) * 0.5f
+            };
+            float extent = std::max({content_max.x - content_min.x,
+                                     content_max.y - content_min.y,
+                                     content_max.z - content_min.z});
+            cam.dist = extent * 2.5f;
+        } else {
+            float ge = cs * dim;
+            cam.target = {ge * 0.5f, ge * 0.25f, ge * 0.5f};
+            cam.dist = ge * 1.5f;
+        }
+        cam.yaw = 0.8f;
+        cam.pitch = 0.5f;
+    };
+
     auto finish_run = [&]() {
         const ScenarioDef& def = *scenarios[current_scenario_idx];
+
+        // Record sim config into metrics so it shows in JSON + eval panel
+        ctx.metrics.record("cell_size", sim.config.cell_size);
+        ctx.metrics.record("grid_dim", static_cast<float>(sim.config.grid_dim));
+        ctx.metrics.record("num_substeps", static_cast<float>(sim.config.num_substeps));
+        ctx.metrics.record("num_iterations", static_cast<float>(sim.config.num_iterations));
+        ctx.metrics.record("frames_run", static_cast<float>(run_frame));
+
         if (def.evaluate && ctx.status == RunnerStatus::COMPLETED)
             def.evaluate(ctx);
 
@@ -300,7 +361,7 @@ static int run_visual(const RunConfig& cfg) {
         // Take screenshot
         std::string ss_name = std::string(def.id) + "_frame" + std::to_string(run_frame) + ".bmp";
         std::string ss_path = get_session_dir(session) + "/" + ss_name;
-        if (capture_screenshot(renderer, ss_path.c_str())) {
+        if (gpu_capture_screenshot(gpu, ss_path.c_str())) {
             current_record.artifacts["screenshot"] = ss_name;
             LOG_INFO("  screenshot: {}", ss_name);
         }
@@ -342,21 +403,59 @@ static int run_visual(const RunConfig& cfg) {
                 else
                     running = false;
             }
-            // Camera controls during RUN
-            if (state == EvalState::RUN && !io.WantCaptureKeyboard) {
+            // E = stop simulation and go to evaluation
+            // R = replay current scenario (keeps camera)
+            // These work unless you're actively typing in a text field
+            if (ev.type == SDL_EVENT_KEY_DOWN && !io.WantTextInput) {
+                if (ev.key.key == SDLK_E && state == EvalState::RUN) {
+                    finish_run();
+                }
+                if (ev.key.key == SDLK_R && (state == EvalState::RUN || state == EvalState::EVAL) && current_scenario_idx >= 0) {
+                    reset_scenario(current_scenario_idx);
+                }
+            }
+            // Camera controls during RUN and EVAL (when not interacting with ImGui)
+            if ((state == EvalState::RUN || state == EvalState::EVAL) && !io.WantCaptureMouse) {
+                // Right-click drag: orbit
+                if (ev.type == SDL_EVENT_MOUSE_MOTION && (ev.motion.state & SDL_BUTTON_RMASK)) {
+                    cam.rotate(ev.motion.xrel * 0.005f, -ev.motion.yrel * 0.005f);
+                }
+                // Middle-click drag: pan target
+                if (ev.type == SDL_EVENT_MOUSE_MOTION && (ev.motion.state & SDL_BUTTON_MMASK)) {
+                    Vec3 eye_pos = cam.eye();
+                    Vec3 fwd = norm(cam.target - eye_pos);
+                    Vec3 right = norm(cross(fwd, Vec3{0, 1, 0}));
+                    Vec3 up = cross(right, fwd);
+                    float pan_speed = cam.dist * 0.002f;
+                    cam.target = cam.target - right * (ev.motion.xrel * pan_speed)
+                                            + up * (ev.motion.yrel * pan_speed);
+                }
+                // Scroll: zoom
+                if (ev.type == SDL_EVENT_MOUSE_WHEEL) cam.zoom(-ev.wheel.y * 0.3f);
+            }
+            // Keyboard camera (always available in RUN/EVAL)
+            if ((state == EvalState::RUN || state == EvalState::EVAL) && !io.WantCaptureKeyboard) {
                 if (ev.type == SDL_EVENT_KEY_DOWN) {
                     float rot = 0.08f;
                     if (ev.key.key == SDLK_LEFT)  cam.rotate(-rot, 0);
                     if (ev.key.key == SDLK_RIGHT) cam.rotate( rot, 0);
                     if (ev.key.key == SDLK_UP)    cam.rotate(0,  rot);
                     if (ev.key.key == SDLK_DOWN)  cam.rotate(0, -rot);
+                    // WASD pan
+                    Vec3 eye_pos = cam.eye();
+                    Vec3 fwd = norm(cam.target - eye_pos);
+                    Vec3 right = norm(cross(fwd, Vec3{0, 1, 0}));
+                    float pan = cam.dist * 0.05f;
+                    if (ev.key.key == SDLK_W) cam.target = cam.target + fwd * pan;
+                    if (ev.key.key == SDLK_S) cam.target = cam.target - fwd * pan;
+                    if (ev.key.key == SDLK_A) cam.target = cam.target - right * pan;
+                    if (ev.key.key == SDLK_D) cam.target = cam.target + right * pan;
                 }
-                if (ev.type == SDL_EVENT_MOUSE_WHEEL) cam.zoom(-ev.wheel.y * 0.3f);
             }
         }
 
         // ImGui new frame
-        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGuiGPU_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
 
@@ -369,8 +468,6 @@ static int run_visual(const RunConfig& cfg) {
         // MENU
         // ════════════════════════════════════════════════════
         case EvalState::MENU: {
-            SDL_SetRenderDrawColor(renderer, 20, 20, 25, 255);
-            SDL_RenderClear(renderer);
 
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(win_w), static_cast<float>(win_h)));
@@ -378,16 +475,27 @@ static int run_visual(const RunConfig& cfg) {
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
-            ImGui::TextColored(ImVec4(0.91f, 0.27f, 0.37f, 1.0f), "MFD EVALUATION LAB");
-            ImGui::SameLine();
-            ImGui::TextDisabled("(%d scenarios)", static_cast<int>(scenarios.size()));
-            ImGui::Separator();
+            ImVec4 col_title = {0.91f, 0.27f, 0.37f, 1.0f};
+            ImVec4 col_mat   = {0.85f, 0.65f, 0.35f, 1.0f};
+            ImVec4 col_tool  = {0.40f, 0.70f, 0.95f, 1.0f};
+            ImVec4 col_env   = {0.40f, 0.80f, 0.50f, 1.0f};
+            ImVec4 col_q     = {0.65f, 0.60f, 0.80f, 1.0f};
+            ImVec4 col_dim   = {0.45f, 0.45f, 0.50f, 1.0f};
+            ImVec4 col_val   = {0.78f, 0.78f, 0.82f, 1.0f};
+            ImVec4 col_pass  = {0.20f, 0.85f, 0.45f, 1.0f};
+            ImVec4 col_fail  = {1.00f, 0.35f, 0.35f, 1.0f};
 
-            // Previous session results for status display
+            float col2 = 80.0f;   // label → value offset
+            float mid  = static_cast<float>(win_w) * 0.48f; // midpoint for two-column rows
+
+            ImGui::TextColored(col_title, "MFD EVALUATION LAB");
+            ImGui::SameLine();
+            ImGui::TextColored(col_dim, "  %d scenarios", static_cast<int>(scenarios.size()));
+            ImGui::Spacing();
+
             auto find_prev = [&](const char* id) -> const EvalRecord* {
-                for (const auto& e : session.evaluations) {
+                for (const auto& e : session.evaluations)
                     if (e.scenario_id == id) return &e;
-                }
                 return nullptr;
             };
 
@@ -397,45 +505,73 @@ static int run_visual(const RunConfig& cfg) {
 
                 ImGui::PushID(i);
 
-                // Status badge
+                // Hover highlight
+                bool hovered = false;
+                ImVec4 card_bg = {0.10f, 0.10f, 0.13f, 1.0f};
+                ImVec4 card_hover = {0.14f, 0.14f, 0.18f, 1.0f};
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, card_bg);
+                ImGui::BeginChild("card", ImVec2(-1, 0), ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY);
+
+                // Row 1: Name + status badge (right-aligned)
+                ImGui::TextColored({0.92f, 0.92f, 0.95f, 1.0f}, "%s", s.name);
                 if (prev) {
+                    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 40);
                     if (prev->verdict == "pass")
-                        ImGui::TextColored(ImVec4(0, 0.8f, 0.4f, 1), "[PASS]");
+                        ImGui::TextColored(col_pass, "PASS");
                     else if (prev->verdict == "fail")
-                        ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1), "[FAIL]");
+                        ImGui::TextColored(col_fail, "FAIL");
                     else
-                        ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1), "[DONE]");
-                } else {
-                    ImGui::TextColored(ImVec4(0.4f, 0.6f, 1, 1), "[NEW] ");
-                }
-                ImGui::SameLine();
-
-                // Clickable scenario name
-                if (ImGui::Selectable(s.name, false)) {
-                    start_scenario(i);
+                        ImGui::TextColored(col_dim, "DONE");
                 }
 
-                // Tooltip with description
+                // Row 2: Material + Env (two-column)
+                if (s.material[0] || s.environment[0]) {
+                    if (s.material[0]) {
+                        ImGui::TextColored(col_mat, "Material");
+                        ImGui::SameLine(col2); ImGui::TextColored(col_val, "%s", s.material);
+                    }
+                    if (s.environment[0]) {
+                        ImGui::SameLine(mid);
+                        ImGui::TextColored(col_env, "Env");
+                        ImGui::SameLine(mid + col2); ImGui::TextColored(col_val, "%s", s.environment);
+                    }
+                }
+
+                // Row 3: Tool + Question (two-column)
+                if (s.tool[0] || s.test_question[0]) {
+                    if (s.tool[0]) {
+                        ImGui::TextColored(col_tool, "Tool");
+                        ImGui::SameLine(col2); ImGui::TextColored(col_val, "%s", s.tool);
+                    }
+                }
+                if (s.test_question[0]) {
+                    ImGui::TextColored(col_q, "?"); ImGui::SameLine();
+                    ImGui::TextColored(col_dim, "%s", s.test_question);
+                }
+
+                hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+
+                // Whole card clickable
                 if (ImGui::IsItemHovered()) {
-                    ImGui::BeginTooltip();
-                    ImGui::TextUnformatted(s.description);
-                    ImGui::TextDisabled("Category: %s | %d frames", scenario_category_name(s.category), s.frames);
-                    ImGui::EndTooltip();
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    if (ImGui::IsMouseClicked(0)) start_scenario(i);
                 }
 
+                ImGui::Spacing();
                 ImGui::PopID();
             }
 
+            ImGui::Spacing();
             ImGui::Separator();
-            if (ImGui::Button("Run All")) {
-                start_scenario(0);
-            }
+            ImGui::Spacing();
+            if (ImGui::Button("Run All", ImVec2(100, 28))) start_scenario(0);
             ImGui::SameLine();
-            if (session.evaluations.size() > 0 && ImGui::Button("View Summary")) {
+            if (!session.evaluations.empty() && ImGui::Button("Summary", ImVec2(100, 28)))
                 state = EvalState::SUMMARY;
-            }
             ImGui::SameLine();
-            if (ImGui::Button("Quit")) running = false;
+            if (ImGui::Button("Quit", ImVec2(70, 28))) running = false;
 
             ImGui::End();
             break;
@@ -447,27 +583,38 @@ static int run_visual(const RunConfig& cfg) {
         case EvalState::RUN: {
             const ScenarioDef& def = *scenarios[current_scenario_idx];
 
-            if (run_frame < def.frames && ctx.status == RunnerStatus::COMPLETED) {
-                if (def.tick) def.tick(ctx, run_frame);
+            // Simulation runs continuously — no frame limit in visual mode.
+            // Scripted actions (tick) only fire during the scenario's defined frame window.
+            {
+                if (def.tick && run_frame < def.frames) def.tick(ctx, run_frame);
                 auto t0 = std::chrono::steady_clock::now();
                 sim.step(1.0f / 60.0f);
                 sim_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 ctx.current_frame = run_frame + 1;
 
-                if (blocks::any_nan(ctx)) ctx.abort(RunnerStatus::ABORTED_NAN, "NaN");
-                if (sim.entities.size() > 500) ctx.abort(RunnerStatus::ABORTED_BLOWUP, "Blowup");
+                if (blocks::any_nan(ctx)) { ctx.abort(RunnerStatus::ABORTED_NAN, "NaN"); finish_run(); break; }
+                if (sim.entities.size() > 500) { ctx.abort(RunnerStatus::ABORTED_BLOWUP, "Blowup"); finish_run(); break; }
+
+                // Only re-extract mesh when grid topology changed
+                bool grid_changed = false;
+                for (int ei = 0; ei < sim.events.count; ei++) {
+                    if (sim.events.events[ei].type == EventType::BOND_FRACTURE ||
+                        sim.events.events[ei].type == EventType::CELL_CARVED) {
+                        grid_changed = true;
+                        break;
+                    }
+                }
                 sim.events.clear();
 
-                // Re-extract mesh if topology changed
-                extract_surface_mesh(grid_mesh, sim.grid);
+                if (grid_changed) {
+                    extract_surface_mesh(grid_mesh, sim.grid);
+                    gpu_upload_grid_mesh(gpu, grid_mesh);
+                }
+
                 run_frame++;
-            } else {
-                finish_run();
-                break;
             }
 
-            // Render sim
-            render_sim_frame(renderer, cam, sim, grid_mesh, win_w, win_h);
+            // 3D rendering handled in the GPU frame block below
 
             // HUD overlay
             ImGui::SetNextWindowPos(ImVec2(10, 10));
@@ -476,10 +623,58 @@ static int run_visual(const RunConfig& cfg) {
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                          ImGuiWindowFlags_AlwaysAutoResize);
+            ImVec4 hud_mat  = {0.85f, 0.65f, 0.35f, 1.0f};
+            ImVec4 hud_tool = {0.40f, 0.70f, 0.95f, 1.0f};
+            ImVec4 hud_env  = {0.40f, 0.80f, 0.50f, 1.0f};
+            ImVec4 hud_q    = {0.65f, 0.60f, 0.80f, 1.0f};
+            ImVec4 hud_dim  = {0.50f, 0.50f, 0.55f, 1.0f};
+            ImVec4 hud_val  = {0.85f, 0.85f, 0.90f, 1.0f};
+
             ImGui::TextColored(ImVec4(0.91f, 0.27f, 0.37f, 1), "%s", def.name);
-            ImGui::Text("Frame %d / %d", run_frame, def.frames);
-            ImGui::ProgressBar(static_cast<float>(run_frame) / def.frames);
-            ImGui::Text("Entities: %d  Bonds: %d", static_cast<int>(sim.entities.size()), sim.bonds.count);
+            if (def.material[0]) { ImGui::TextColored(hud_mat, "Material"); ImGui::SameLine(80); ImGui::TextColored(hud_val, "%s", def.material); }
+            if (def.tool[0])     { ImGui::TextColored(hud_tool, "Tool");    ImGui::SameLine(80); ImGui::TextColored(hud_val, "%s", def.tool); }
+            if (def.environment[0]) { ImGui::TextColored(hud_env, "Env");   ImGui::SameLine(80); ImGui::TextColored(hud_val, "%s", def.environment); }
+            ImGui::Separator();
+
+            // Live stats with FPS
+            static float frame_times[60] = {};
+            static int ft_idx = 0;
+            auto now_ft = std::chrono::steady_clock::now();
+            static auto last_ft = now_ft;
+            float dt_ms = std::chrono::duration<float, std::milli>(now_ft - last_ft).count();
+            last_ft = now_ft;
+            frame_times[ft_idx % 60] = dt_ms;
+            ft_idx++;
+            float avg_ms = 0; for (int fi = 0; fi < 60; fi++) avg_ms += frame_times[fi]; avg_ms /= 60.0f;
+            float fps = (avg_ms > 0.001f) ? 1000.0f / avg_ms : 0.0f;
+
+            ImGui::TextColored(hud_val, "Frame %d", run_frame);
+            ImGui::SameLine(100);
+            ImGui::TextColored(hud_dim, "%.1f sec", run_frame / 60.0f);
+            if (run_frame % 60 == 0 && run_frame > 0) {
+                LOG_INFO("  perf: {:.0f} FPS ({:.1f} ms) | {} entities | frame {}",
+                         fps, avg_ms, sim.entities.size(), run_frame);
+            }
+            ImGui::TextColored(ImVec4(fps > 55 ? 0.2f : fps > 30 ? 0.85f : 1.0f,
+                                       fps > 55 ? 0.85f : fps > 30 ? 0.65f : 0.3f,
+                                       fps > 55 ? 0.45f : 0.35f, 1.0f),
+                               "%.0f FPS (%.1f ms)", fps, avg_ms);
+            ImGui::TextColored(hud_val, "Entities: %d", static_cast<int>(sim.entities.size()));
+            ImGui::SameLine(160);
+            ImGui::TextColored(hud_dim, "Bonds: %d", sim.bonds.count);
+
+            if (def.test_question[0]) {
+                ImGui::Separator();
+                ImGui::TextColored(hud_q, "? %s", def.test_question);
+            }
+            ImGui::Separator();
+            if (ImGui::Button("Stop & Evaluate [E]")) {
+                finish_run();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Replay [R]")) {
+                reset_scenario(current_scenario_idx);
+            }
             ImGui::End();
             break;
         }
@@ -491,7 +686,7 @@ static int run_visual(const RunConfig& cfg) {
             const ScenarioDef& def = *scenarios[current_scenario_idx];
 
             // Left: render frozen sim
-            render_sim_frame(renderer, cam, sim, grid_mesh, win_w, win_h);
+            // 3D rendering handled in the GPU frame block below
 
             // Right panel: evaluation UI
             float panel_w = 380.0f;
@@ -501,17 +696,27 @@ static int run_visual(const RunConfig& cfg) {
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse);
 
-            // Scenario info
+            // Color palette (same as menu)
+            ImVec4 ev_mat  = {0.85f, 0.65f, 0.35f, 1.0f};
+            ImVec4 ev_tool = {0.40f, 0.70f, 0.95f, 1.0f};
+            ImVec4 ev_env  = {0.40f, 0.80f, 0.50f, 1.0f};
+            ImVec4 ev_q    = {0.65f, 0.60f, 0.80f, 1.0f};
+            ImVec4 ev_dim  = {0.50f, 0.50f, 0.55f, 1.0f};
+            ImVec4 ev_val  = {0.85f, 0.85f, 0.90f, 1.0f};
+
             ImGui::TextColored(ImVec4(0.91f, 0.27f, 0.37f, 1), "%s", def.name);
-            ImGui::TextWrapped("%s", def.description);
+            if (def.material[0]) { ImGui::TextColored(ev_mat, "Material"); ImGui::SameLine(90); ImGui::TextColored(ev_val, "%s", def.material); }
+            if (def.tool[0])     { ImGui::TextColored(ev_tool, "Tool");    ImGui::SameLine(90); ImGui::TextColored(ev_val, "%s", def.tool); }
+            if (def.environment[0]) { ImGui::TextColored(ev_env, "Env");   ImGui::SameLine(90); ImGui::TextColored(ev_val, "%s", def.environment); }
             ImGui::Separator();
 
-            // Eval prompt
-            if (def.eval_prompt[0]) {
-                ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.8f, 1), "Look for:");
-                ImGui::TextWrapped("%s", def.eval_prompt);
-                ImGui::Separator();
+            if (def.test_question[0]) {
+                ImGui::TextColored(ev_q, "? %s", def.test_question);
             }
+            if (def.eval_prompt[0]) {
+                ImGui::TextColored(ev_dim, "Look for: %s", def.eval_prompt);
+            }
+            ImGui::Separator();
 
             // Gate result
             if (current_record.gate.pass)
@@ -584,8 +789,8 @@ static int run_visual(const RunConfig& cfg) {
             }
             if (!can_submit) ImGui::EndDisabled();
 
-            if (ImGui::Button("Replay", ImVec2(-1, 25))) {
-                start_scenario(current_scenario_idx);
+            if (ImGui::Button("Replay [R]", ImVec2(-1, 25))) {
+                reset_scenario(current_scenario_idx);
             }
             if (ImGui::Button("Back to Menu", ImVec2(-1, 25))) {
                 state = EvalState::MENU;
@@ -599,8 +804,6 @@ static int run_visual(const RunConfig& cfg) {
         // SUMMARY
         // ════════════════════════════════════════════════════
         case EvalState::SUMMARY: {
-            SDL_SetRenderDrawColor(renderer, 20, 20, 25, 255);
-            SDL_RenderClear(renderer);
 
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(win_w), static_cast<float>(win_h)));
@@ -669,10 +872,48 @@ static int run_visual(const RunConfig& cfg) {
         }
         } // switch
 
-        // Render ImGui
+        // GPU rendering: acquire → upload → 3D pass → ImGui pass → submit
         ImGui::Render();
-        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
-        SDL_RenderPresent(renderer);
+        bool need_3d = (state == EvalState::RUN || state == EvalState::EVAL);
+        GPUFrame gpu_frame = gpu_acquire_frame(gpu);
+        if (gpu_frame.cmd) {
+            // Upload instance data on the FRAME's command buffer (copy pass first)
+            if (need_3d && !sim.entities.empty()) {
+                std::vector<VoxelInstance> instances(sim.entities.size());
+                for (size_t ei = 0; ei < sim.entities.size(); ei++) {
+                    const auto& ent = sim.entities[ei];
+                    instances[ei].px = ent.position.x;
+                    instances[ei].py = ent.position.y;
+                    instances[ei].pz = ent.position.z;
+                    instances[ei].scale = sim.config.cell_size;
+                    instances[ei].color = pack_rgba(160, 160, 170);
+                }
+                gpu_upload_frame_data(gpu, gpu_frame, instances.data(),
+                                      static_cast<uint32_t>(instances.size()));
+            } else {
+                gpu_upload_frame_data(gpu, gpu_frame, nullptr, 0);
+            }
+
+            // 3D render pass
+            gpu_begin_3d_pass(gpu, gpu_frame, need_3d);
+            if (need_3d) {
+                SceneUniforms uniforms = {};
+                int ww, wh; SDL_GetWindowSize(window, &ww, &wh);
+                float aspect = static_cast<float>(ww) / static_cast<float>(wh);
+                uniforms.view_projection = cam.view_projection(aspect);
+                uniforms.light_dir[0] = 0.4f; uniforms.light_dir[1] = -0.8f; uniforms.light_dir[2] = 0.3f;
+
+                gpu_draw_static_mesh(gpu, gpu_frame, uniforms);
+                gpu_draw_instances(gpu, gpu_frame, uniforms,
+                                    static_cast<uint32_t>(sim.entities.size()));
+            }
+            gpu_end_3d_pass(gpu, gpu_frame);
+
+            // ImGui pass (LOADOP_LOAD preserves 3D underneath)
+            ImGuiGPU_RenderDrawData(ImGui::GetDrawData(), gpu_frame.cmd, gpu_frame.swapchain_tex);
+
+            gpu_submit_frame(gpu, gpu_frame);
+        }
     }
 
     // Save session if any evaluations were recorded
@@ -682,10 +923,10 @@ static int run_visual(const RunConfig& cfg) {
     }
 
     // Cleanup
-    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGuiGPU_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
-    SDL_DestroyRenderer(renderer);
+    gpu_shutdown(gpu);
     SDL_DestroyWindow(window);
     SDL_Quit();
 

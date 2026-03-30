@@ -7,8 +7,8 @@ project(UltimateFlat VERSION 0.1.0 LANGUAGES CXX)
 # Provides: engine_core (jobs, math, pool, queue, logging, asserts, test report)
 # Also provides: profiler, engine_options, engine_warnings, engine_optimizations
 
-# Don't build engine examples/benchmarks when used as subtree
-set(ENABLE_BENCHMARKS OFF CACHE BOOL "" FORCE)
+# Enable benchmarks so Google Benchmark is available for solver micro-benchmarks
+set(ENABLE_BENCHMARKS ON CACHE BOOL "" FORCE)
 
 # Enable tests so doctest is available for game-side tests
 set(ENABLE_TESTS ON CACHE BOOL "" FORCE)
@@ -45,7 +45,6 @@ add_library(mfd STATIC
     src/mfd/connectivity.cpp
     src/mfd/solver.cpp
     src/mfd/solver_parallel.cpp
-    src/mfd/bench_tracker.cpp
     src/mfd/promotion.cpp
     src/mfd/mesh_extract.cpp
     src/mfd/rigid_body.cpp
@@ -55,6 +54,31 @@ add_library(mfd STATIC
 )
 target_include_directories(mfd PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(mfd PUBLIC engine_core)
+
+# ============================================================================
+# Variant Testing Framework
+# ============================================================================
+
+add_library(variant STATIC
+    src/variant/variant_registry.cpp
+    src/variant/variant_runner.cpp
+    src/variant/variant_capture.cpp
+    src/variant/variant_compare.cpp
+    src/variant/domains/solver_variants.cpp
+    src/variant/domains/solver_warmstart.cpp
+    src/variant/domains/solver_brick.cpp
+    src/variant/domains/solver_avx2.cpp
+    src/variant/domains/solver_multigrid.cpp
+    src/variant/domains/solver_hybrid.cpp
+    src/variant/domains/solver_chebyshev.cpp
+    src/variant/domains/solver_abd.cpp
+    src/variant/domains/solver_pcg_geomg.cpp
+    src/variant/domains/solver_csr.cpp
+    src/variant/domains/solver_metrics.cpp
+    src/variant/viewer/replay_grid.cpp
+)
+target_include_directories(variant PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(variant PUBLIC mfd eval imgui SDL3::SDL3)
 
 # ============================================================================
 # ImGui (immediate-mode GUI for eval runner)
@@ -76,13 +100,14 @@ add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp
+    src/render/imgui_gpu_backend.cpp
 )
 target_include_directories(imgui PUBLIC
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-target_link_libraries(imgui PUBLIC SDL3::SDL3)
+target_link_libraries(imgui PUBLIC SDL3::SDL3 engine_core)
 
 # ============================================================================
 # Eval Library (Visual Evaluation System)
@@ -98,13 +123,70 @@ target_include_directories(eval PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(eval PUBLIC mfd)
 
 # ============================================================================
+# GPU Renderer Library
+# ============================================================================
+
+add_library(gpu_render STATIC
+    src/render/gpu_renderer.cpp
+)
+target_include_directories(gpu_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(gpu_render PUBLIC mfd SDL3::SDL3)
+
+# ============================================================================
+# Shader Compilation (HLSL → SPIR-V via DXC)
+# ============================================================================
+
+find_program(DXC_EXECUTABLE dxc
+    HINTS "C:/Users/user1/dev/tools/dxc_spirv/bin/x64"
+          "$ENV{VULKAN_SDK}/Bin"
+)
+
+if(DXC_EXECUTABLE)
+    set(SHADER_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders/source)
+    set(SHADER_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+    file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
+
+    set(COMPILED_SHADERS "")
+    macro(compile_hlsl SOURCE PROFILE)
+        get_filename_component(NAME ${SOURCE} NAME)
+        string(REGEX REPLACE "\\.hlsl$" ".spv" SPV_NAME ${NAME})
+        add_custom_command(
+            OUTPUT ${SHADER_OUT_DIR}/${SPV_NAME}
+            COMMAND ${DXC_EXECUTABLE} -spirv -T ${PROFILE} -E main
+                    ${SOURCE} -Fo ${SHADER_OUT_DIR}/${SPV_NAME}
+            DEPENDS ${SOURCE}
+            COMMENT "Compiling ${NAME} -> ${SPV_NAME}"
+        )
+        list(APPEND COMPILED_SHADERS ${SHADER_OUT_DIR}/${SPV_NAME})
+    endmacro()
+
+    compile_hlsl(${SHADER_SRC_DIR}/voxel_instanced.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/voxel_instanced.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/voxel_static.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/voxel_static.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/imgui.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/imgui.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/debug_lines.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/debug_lines.frag.hlsl ps_6_0)
+
+    add_custom_target(compile_shaders ALL DEPENDS ${COMPILED_SHADERS})
+    message(STATUS "  DXC: ${DXC_EXECUTABLE}")
+    message(STATUS "  Shaders: ${SHADER_SRC_DIR} -> ${SHADER_OUT_DIR}")
+else()
+    message(WARNING "DXC not found — shaders will NOT be compiled. Use pre-compiled .spv files.")
+endif()
+
+# ============================================================================
 # Eval Runner (headless + visual mode with ImGui)
 # ============================================================================
 
 add_executable(mfd_eval
     src/eval/eval_main.cpp
 )
-target_link_libraries(mfd_eval PRIVATE eval imgui SDL3::SDL3)
+target_link_libraries(mfd_eval PRIVATE variant eval gpu_render imgui SDL3::SDL3)
+if(TARGET compile_shaders)
+    add_dependencies(mfd_eval compile_shaders)
+endif()
 
 # ============================================================================
 # Game Executable

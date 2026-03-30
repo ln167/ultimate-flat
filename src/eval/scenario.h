@@ -127,6 +127,12 @@ struct ScenarioDef {
     void (*evaluate)(ScenarioContext&) = nullptr;
     GateResult (*auto_gate)(const ScenarioMetrics&) = nullptr;
 
+    // Structured metadata for display
+    const char* material = "";        // "Stone", "Wood", "Shale"
+    const char* tool = "";            // "Sledgehammer", "Pickaxe", "Wedge"
+    const char* environment = "";     // "On soil ground", "Floating", "Cliff face"
+    const char* test_question = "";   // "Does damage accumulate?" "Do fragments feel heavy?"
+
     // Human eval guidance
     const char* eval_prompt = "";
 };

@@ -1,4 +1,5 @@
 #include "mfd/bonds.h"
+#include "mfd/interaction_zone.h"
 #include "mfd/voxel_grid.h"
 #include "mfd/materials.h"
 #include <algorithm>
@@ -53,9 +54,20 @@ float derive_yield(uint8_t mat_a, uint8_t mat_b, float cell_size, Vec3 bond_axis
     return base * scale;
 }
 
-void generate_bonds(BondSystem& bonds, const VoxelGrid& grid) {
+void generate_bonds(BondSystem& bonds, const VoxelGrid& grid,
+                    const InteractionZone* zone) {
     bonds.clear();
-    uint32_t estimated = static_cast<uint32_t>(grid.cells.size()) * 3 / 8;
+
+    // When using a zone, estimate from zone volume; otherwise from full grid.
+    uint32_t estimated;
+    if (zone) {
+        int zw = zone->max_x - zone->min_x + 2; // +1 for inclusive, +1 for neighbor layer
+        int zh = zone->max_y - zone->min_y + 2;
+        int zd = zone->max_z - zone->min_z + 2;
+        estimated = static_cast<uint32_t>(zw * zh * zd) * 3;
+    } else {
+        estimated = static_cast<uint32_t>(grid.cells.size()) * 3 / 8;
+    }
     bonds.reserve(estimated);
 
     // Temporary storage for sorting by color
@@ -71,9 +83,23 @@ void generate_bonds(BondSystem& bonds, const VoxelGrid& grid) {
     static constexpr int dy[] = {0, 1, 0};
     static constexpr int dz[] = {0, 0, 1};
 
-    for (int z = 0; z < grid.dim; z++) {
-        for (int y = 0; y < grid.dim; y++) {
-            for (int x = 0; x < grid.dim; x++) {
+    // When zone is set, iterate zone + 1-cell border (to create anchor bonds).
+    // Otherwise iterate the entire grid.
+    int x_lo = 0, x_hi = grid.dim - 1;
+    int y_lo = 0, y_hi = grid.dim - 1;
+    int z_lo = 0, z_hi = grid.dim - 1;
+    if (zone) {
+        x_lo = std::max(0, zone->min_x - 1);
+        y_lo = std::max(0, zone->min_y - 1);
+        z_lo = std::max(0, zone->min_z - 1);
+        x_hi = std::min(grid.dim - 1, zone->max_x + 1);
+        y_hi = std::min(grid.dim - 1, zone->max_y + 1);
+        z_hi = std::min(grid.dim - 1, zone->max_z + 1);
+    }
+
+    for (int z = z_lo; z <= z_hi; z++) {
+        for (int y = y_lo; y <= y_hi; y++) {
+            for (int x = x_lo; x <= x_hi; x++) {
                 auto cell = grid.get(x, y, z);
                 if (!is_solid(static_cast<MaterialId>(cell.material_id))) continue;
 
@@ -82,6 +108,10 @@ void generate_bonds(BondSystem& bonds, const VoxelGrid& grid) {
                     if (!grid.in_bounds(nx, ny, nz)) continue;
                     auto neighbor = grid.get(nx, ny, nz);
                     if (!is_solid(static_cast<MaterialId>(neighbor.material_id))) continue;
+
+                    // Zone filter: at least one endpoint must be inside the zone.
+                    if (zone && !zone->contains(x, y, z) && !zone->contains(nx, ny, nz))
+                        continue;
 
                     // Color: axis (d) * 2 + parity of cell_a's coordinate on that axis
                     int coord_on_axis = (d == 0) ? x : (d == 1) ? y : z;

@@ -1,10 +1,12 @@
 #include "mfd/connectivity.h"
+#include "mfd/interaction_zone.h"
 #include "mfd/voxel_grid.h"
 #include "mfd/bonds.h"
 #include <queue>
 #include <unordered_map>
 
-std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds) {
+std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds,
+                                 const InteractionZone* zone) {
     // Build adjacency from intact bonds
     uint32_t total_cells = static_cast<uint32_t>(grid.dim * grid.dim * grid.dim);
     std::vector<std::vector<uint32_t>> adj(total_cells);
@@ -14,13 +16,24 @@ std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds)
         adj[bonds.cell_b[b]].push_back(bonds.cell_a[b]);
     }
 
-    // BFS to find connected components
+    // BFS to find connected components.
+    // When zone is set, only seed from zone cells. BFS still follows bonds
+    // outside the zone so we can detect grounded regions (y==0).
     std::vector<bool> visited(total_cells, false);
     std::vector<Region> regions;
 
-    for (int z = 0; z < grid.dim; z++) {
-        for (int y = 0; y < grid.dim; y++) {
-            for (int x = 0; x < grid.dim; x++) {
+    int x_lo = 0, x_hi = grid.dim - 1;
+    int y_lo = 0, y_hi = grid.dim - 1;
+    int z_lo = 0, z_hi = grid.dim - 1;
+    if (zone) {
+        x_lo = zone->min_x; x_hi = zone->max_x;
+        y_lo = zone->min_y; y_hi = zone->max_y;
+        z_lo = zone->min_z; z_hi = zone->max_z;
+    }
+
+    for (int z = z_lo; z <= z_hi; z++) {
+        for (int y = y_lo; y <= y_hi; y++) {
+            for (int x = x_lo; x <= x_hi; x++) {
                 uint32_t idx = static_cast<uint32_t>(grid.index(x, y, z));
                 auto cell = grid.get(x, y, z);
                 if (!is_solid(static_cast<MaterialId>(cell.material_id))) continue;
@@ -70,8 +83,9 @@ std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds)
     return regions;
 }
 
-std::vector<Region> find_detached_regions(const VoxelGrid& grid, const BondSystem& bonds) {
-    auto all = find_regions(grid, bonds);
+std::vector<Region> find_detached_regions(const VoxelGrid& grid, const BondSystem& bonds,
+                                          const InteractionZone* zone) {
+    auto all = find_regions(grid, bonds, zone);
     std::vector<Region> detached;
     for (auto& r : all) {
         if (!r.is_grounded) detached.push_back(std::move(r));

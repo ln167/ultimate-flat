@@ -5,6 +5,7 @@
 
 // Forward declarations
 struct BondSystem;
+struct InteractionZone;
 class VoxelGrid;
 
 // SoA solver state for active cells — one entry per grid cell, indexed by linear grid index.
@@ -25,8 +26,10 @@ struct SolverState {
     void set_vel(uint32_t i, Vec3 v) { vx[i] = v.x; vy[i] = v.y; vz[i] = v.z; }
 };
 
-// Initialize solver state from grid (one entry per cell, indexed by linear grid index)
-void init_solver_from_grid(SolverState& state, const VoxelGrid& grid);
+// Initialize solver state from grid (one entry per cell, indexed by linear grid index).
+// If zone is non-null, cells outside the zone get inv_mass=0 (static/immovable).
+void init_solver_from_grid(SolverState& state, const VoxelGrid& grid,
+                           const InteractionZone* zone = nullptr);
 
 // One XPBD substep: predict -> solve (num_iterations x 6-color Gauss-Seidel) -> velocity update.
 // More iterations = better stress propagation across long constraint chains.

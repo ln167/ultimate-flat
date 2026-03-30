@@ -1,4 +1,5 @@
 #include "mfd/solver.h"
+#include "mfd/interaction_zone.h"
 #include "mfd/solver_parallel.h"
 #include "mfd/bonds.h"
 #include "mfd/voxel_grid.h"
@@ -15,7 +16,8 @@ void SolverState::init(uint32_t n) {
     inv_mass.assign(n, 0.0f);
 }
 
-void init_solver_from_grid(SolverState& state, const VoxelGrid& grid) {
+void init_solver_from_grid(SolverState& state, const VoxelGrid& grid,
+                           const InteractionZone* zone) {
     uint32_t total = static_cast<uint32_t>(grid.dim * grid.dim * grid.dim);
     state.init(total);
     float cell_vol = grid.cell_size * grid.cell_size * grid.cell_size;
@@ -31,7 +33,12 @@ void init_solver_from_grid(SolverState& state, const VoxelGrid& grid) {
                 state.prev_py[idx] = center.y;
                 state.prev_pz[idx] = center.z;
                 auto cell = grid.get(x, y, z);
-                if (is_solid(static_cast<MaterialId>(cell.material_id))) {
+                bool dynamic = is_solid(static_cast<MaterialId>(cell.material_id));
+                // With a zone, only cells inside the zone are dynamic.
+                // Outside cells get inv_mass=0 (static anchor).
+                if (dynamic && zone && !zone->contains(x, y, z))
+                    dynamic = false;
+                if (dynamic) {
                     float density = get_material(static_cast<MaterialId>(cell.material_id)).density;
                     float mass = density * cell_vol;
                     state.inv_mass[idx] = (mass > 0.0f) ? 1.0f / mass : 0.0f;

@@ -514,23 +514,28 @@ void step_rigid_bodies(
     } // end substep loop
 
     // 7. Damping (once per full step)
+    // Damp horizontal velocity for settling. NEVER damp vertical — gravity handles that.
+    // Damp angular always (prevents infinite spinning).
     for (auto& e : entities) {
-        e.velocity = e.velocity * LINEAR_DAMP;
-        e.angular_velocity = e.angular_velocity * ANGULAR_DAMP;
+        float hspeed_sq = e.velocity.x * e.velocity.x + e.velocity.z * e.velocity.z;
 
-        // Extra damping when nearly at rest for stacking stability
-        float vsq = len_sq(e.velocity);
-        if (vsq < SLEEP_VEL_SQ) {
-            e.velocity = e.velocity * 0.8f;
-        } else if (vsq < SLEEP_VEL_SQ * 10.0f) {
-            e.velocity = e.velocity * 0.95f;
+        // Horizontal damping: light in flight, heavy at rest
+        float h_damp;
+        if (hspeed_sq > 1.0f) {
+            h_damp = 0.998f;       // ballistic — almost no drag
+        } else if (hspeed_sq > 0.01f) {
+            h_damp = 0.98f;        // settling — moderate drag
+        } else {
+            h_damp = 0.90f;        // near-rest — stop sliding
         }
-        float wsq = len_sq(e.angular_velocity);
-        if (wsq < SLEEP_VEL_SQ) {
-            e.angular_velocity = e.angular_velocity * 0.8f;
-        } else if (wsq < SLEEP_VEL_SQ * 10.0f) {
-            e.angular_velocity = e.angular_velocity * 0.95f;
-        }
+        e.velocity.x *= h_damp;
+        e.velocity.z *= h_damp;
+        // Y velocity: no damping. Gravity + ground contacts handle it.
+
+        // Angular damping
+        float ang_sq = len_sq(e.angular_velocity);
+        float ang_damp = (ang_sq > 1.0f) ? 0.995f : (ang_sq > 0.01f) ? 0.95f : 0.80f;
+        e.angular_velocity = e.angular_velocity * ang_damp;
     }
 
     // 8. Demotion check: contact_pressure_estimate = peak_force / cell_size^2 > yield_threshold

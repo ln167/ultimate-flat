@@ -69,8 +69,20 @@ Read these when you need detailed guidance:
 - `.claude/references/data-layout.md` — SoA/AoS decision guide, cache hierarchy, hot/cold separation
 - `.claude/references/memory-patterns.md` — Domain ownership, ZII, arena/pool implementations
 - `.claude/references/simd-patterns.md` — SSE4/AVX2 patterns, alignment rules, Highway
+- `.claude/references/sdl3-gpu-api.md` — SDL3 GPU API overview (Vulkan/D3D12/Metal), capabilities, maturity
+- `.claude/references/sdl3-gpu-patterns.md` — Concrete code patterns: init, buffer upload, instancing, compute, draw indirect
+- `.claude/references/shader-workflow.md` — HLSL→SPIR-V with DXC, CMake integration, binding conventions, example shaders
+- `.claude/references/voxel-meshing-algorithms.md` — Greedy meshing, per-vertex AO, packed formats, fragment lifecycle
+- `.claude/references/voxel-rendering-research.md` — Teardown analysis, instancing perf, RTS-distance fidelity, DOTS/Nanite comparison
 - `engine/guides/development/profiling.md` — RDTSC profiling deep dive
 - `engine/guides/development/benchmarking.md` — Google Benchmark tutorial
+
+## Rendering Rules
+- **NEVER use SDL_Renderer** for 3D visualization. Use SDL3 GPU API (`SDL_gpu.h`).
+- SDL3 GPU API provides: Vulkan/D3D12/Metal backends, render passes, depth buffer, instanced draw, compute shaders.
+- Shaders: author in HLSL, cross-compile via SDL_shadercross.
+- Voxel fragments: GPU instanced rendering (single draw call for thousands of cubes).
+- At RTS zoom: AO + shadows + color variation = 80% of visual quality. Surface detail is sub-pixel.
 
 ## Available Skills & Agents
 
@@ -80,3 +92,4 @@ These auto-activate based on context:
 - `computational-algorithm` — guides physics/solver implementation, mandates SoA-first design
 - `engine-review` agent — applies all three lenses, reads `.claude/conventions.md`
 - `profile` — guides RDTSC/Benchmark/Tracy workflows
+- `voxel-renderer` — SDL3 GPU rendering, HLSL shaders, instancing, AO, greedy meshing. Auto-activates on ANY rendering work.

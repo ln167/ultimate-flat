@@ -149,8 +149,12 @@ inline void draw_filled_triangles(SDL_Renderer* renderer,
 
         uint8_t cr = mesh.colors[i0*3], cg = mesh.colors[i0*3+1], cb = mesh.colors[i0*3+2];
         Vec3 wn = {mesh.normals[i0*3], mesh.normals[i0*3+1], mesh.normals[i0*3+2]};
-        Vec3 light_dir = norm(Vec3{0.3f, 1.0f, 0.5f});
-        float shade = 0.3f + 0.7f * std::max(0.0f, dot(wn, light_dir));
+        // Two-light setup: main light from upper-right, fill light from lower-left
+        Vec3 light1 = norm(Vec3{0.4f, 0.8f, 0.3f});
+        Vec3 light2 = norm(Vec3{-0.3f, 0.2f, -0.5f});
+        float ndl1 = std::max(0.0f, dot(wn, light1));
+        float ndl2 = std::max(0.0f, dot(wn, light2));
+        float shade = 0.35f + 0.50f * ndl1 + 0.15f * ndl2;
 
         cr = static_cast<uint8_t>(std::min(255.0f, cr * shade));
         cg = static_cast<uint8_t>(std::min(255.0f, cg * shade));
@@ -186,20 +190,45 @@ inline void draw_filled_triangles(SDL_Renderer* renderer,
 // Render a full simulation frame (grid + entities)
 // ============================================================================
 
+// Draw a visible ground reference grid (lines at y=0)
+inline void draw_ground_grid(SDL_Renderer* renderer, const OrbitCamera& cam,
+                              float extent, float spacing,
+                              float fov, float aspect, int win_w, int win_h) {
+    SDL_SetRenderDrawColor(renderer, 40, 45, 50, 255);
+    int n = static_cast<int>(extent / spacing) + 1;
+    for (int i = -n; i <= n; i++) {
+        float p = i * spacing;
+        // X-axis lines
+        Vec3 a = {-extent, 0, p}, b = {extent, 0, p};
+        ScreenPoint sa = project(cam.world_to_view(a), fov, aspect, win_w, win_h);
+        ScreenPoint sb = project(cam.world_to_view(b), fov, aspect, win_w, win_h);
+        if (sa.visible && sb.visible) SDL_RenderLine(renderer, sa.x, sa.y, sb.x, sb.y);
+        // Z-axis lines
+        Vec3 c = {p, 0, -extent}, d = {p, 0, extent};
+        ScreenPoint sc = project(cam.world_to_view(c), fov, aspect, win_w, win_h);
+        ScreenPoint sd = project(cam.world_to_view(d), fov, aspect, win_w, win_h);
+        if (sc.visible && sd.visible) SDL_RenderLine(renderer, sc.x, sc.y, sd.x, sd.y);
+    }
+}
+
 inline void render_sim_frame(SDL_Renderer* renderer, const OrbitCamera& cam,
                               Simulation& sim, SimpleMesh& grid_mesh,
                               int win_w, int win_h) {
     float aspect = static_cast<float>(win_w) / static_cast<float>(win_h);
+    float ge = sim.config.cell_size * sim.config.grid_dim;
 
-    // Clear
-    SDL_SetRenderDrawColor(renderer, 25, 25, 30, 255);
+    // Clear to a slightly lighter background for contrast
+    SDL_SetRenderDrawColor(renderer, 30, 32, 38, 255);
     SDL_RenderClear(renderer);
 
-    // Grid ground plane outline
-    float ge = sim.config.cell_size * sim.config.grid_dim;
+    // Ground reference grid (extends beyond the sim grid)
+    draw_ground_grid(renderer, cam, ge * 2.0f, sim.config.cell_size * 4,
+                     cam.fov_deg, aspect, win_w, win_h);
+
+    // Grid bounding box outline
     draw_wireframe_box(renderer, cam,
-                       {0, 0, 0}, {ge, sim.config.cell_size, ge},
-                       50, 50, 60, cam.fov_deg, aspect, win_w, win_h);
+                       {0, 0, 0}, {ge, ge, ge},
+                       50, 55, 65, cam.fov_deg, aspect, win_w, win_h);
 
     // Grid surface mesh
     draw_filled_triangles(renderer, grid_mesh, cam, {0, 0, 0},
