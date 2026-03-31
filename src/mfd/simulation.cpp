@@ -133,39 +133,45 @@ void Simulation::step(float dt) {
 
         // -------------------------------------------------------------------
         // 2. Step rigid bodies (already-promoted fragments, no topology change)
+        //    Demotion requests are accumulated — executed after Phase 1 to
+        //    maintain constant topology during the substep loop.
         // -------------------------------------------------------------------
-        demote_list.clear();
         step_rigid_bodies(entities, contact_cache, substep_dt, demote_list, config.cell_size);
+    }
 
-        // Execute demotions
-        bool any_demoted = false;
-        if (!demote_list.empty()) {
-            for (uint32_t eid : demote_list) {
-                for (size_t i = 0; i < entities.size(); i++) {
-                    if (entities[i].entity_id == eid) {
-                        DemoteResult result = demote_entity(grid, entities[i]);
-                        if (result.success) {
-                            events.push({
-                                EventType::ENTITY_GROUND_HIT,
-                                entities[i].primary_material,
-                                MAT_AIR,
-                                entities[i].position,
-                                static_cast<float>(result.cells_placed)
-                            });
-                            entities[i] = std::move(entities.back());
-                            entities.pop_back();
-                            any_demoted = true;
-                            break;
-                        }
+    // -------------------------------------------------------------------
+    // PHASE 1.5: Execute accumulated demotions (between solve and fracture)
+    // Demoting a rigid body back to grid cells changes topology (new bonds).
+    // We defer this from the substep loop to maintain constant topology
+    // during the Phase 1 solve.
+    // -------------------------------------------------------------------
+    bool any_demoted = false;
+    if (!demote_list.empty()) {
+        for (uint32_t eid : demote_list) {
+            for (size_t i = 0; i < entities.size(); i++) {
+                if (entities[i].entity_id == eid) {
+                    DemoteResult result = demote_entity(grid, entities[i]);
+                    if (result.success) {
+                        events.push({
+                            EventType::ENTITY_GROUND_HIT,
+                            entities[i].primary_material,
+                            MAT_AIR,
+                            entities[i].position,
+                            static_cast<float>(result.cells_placed)
+                        });
+                        entities[i] = std::move(entities.back());
+                        entities.pop_back();
+                        any_demoted = true;
+                        break;
                     }
                 }
             }
         }
-        if (any_demoted) {
-            sync_damage_from_grid(cell_damage, grid);
-            generate_bonds(bonds, grid, zone.get());
-            init_solver_from_grid(solver_state, grid, zone.get());
-        }
+    }
+    if (any_demoted) {
+        sync_damage_from_grid(cell_damage, grid);
+        generate_bonds(bonds, grid, zone.get());
+        init_solver_from_grid(solver_state, grid, zone.get());
     }
 
     // ===================================================================
