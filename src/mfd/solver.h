@@ -46,6 +46,12 @@ void solver_substep(SolverState& state, BondSystem& bonds, float dt,
                     int num_iterations = 4, SolverWorkers* workers = nullptr,
                     bool use_simd = false);
 
+// Merge newly-demoted cells into existing solver state without destroying
+// the converged positions/velocities of other cells. Only initializes cells
+// that transition from static (inv_mass==0) to dynamic. Rebuilds active_cells.
+void merge_new_cells_into_solver(SolverState& state, const VoxelGrid& grid,
+                                  const InteractionZone* zone = nullptr);
+
 // Solver-independent force recovery from solved positions.
 // Uses the XPBD constitutive relation: lambda = -C / alpha_tilde
 // This gives the total Lagrange multiplier, not a per-iteration artifact.

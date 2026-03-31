@@ -171,7 +171,11 @@ void Simulation::step(float dt) {
     if (any_demoted) {
         sync_damage_from_grid(cell_damage, grid);
         generate_bonds(bonds, grid, zone.get());
-        init_solver_from_grid(solver_state, grid, zone.get());
+        // Merge new cells without destroying converged positions of existing cells.
+        // init_solver_from_grid would reset ALL positions to cell centers, wiping
+        // the converged elastic state from Phase 1. merge_new_cells_into_solver
+        // only initializes cells that transitioned from static to dynamic.
+        merge_new_cells_into_solver(solver_state, grid, zone.get());
     }
 
     // ===================================================================

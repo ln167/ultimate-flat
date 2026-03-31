@@ -64,6 +64,63 @@ void init_solver_from_grid(SolverState& state, const VoxelGrid& grid,
     state.active_count = static_cast<uint32_t>(state.active_cells.size());
 }
 
+void merge_new_cells_into_solver(SolverState& state, const VoxelGrid& grid,
+                                  const InteractionZone* zone) {
+    uint32_t total = static_cast<uint32_t>(grid.dim * grid.dim * grid.dim);
+
+    // Ensure arrays are sized for the grid (may already be correct)
+    if (state.count != total) {
+        // Grid dimension changed — fall back to full init
+        init_solver_from_grid(state, grid, zone);
+        return;
+    }
+
+    float cell_vol = grid.cell_size * grid.cell_size * grid.cell_size;
+    for (int z = 0; z < grid.dim; z++) {
+        for (int y = 0; y < grid.dim; y++) {
+            for (int x = 0; x < grid.dim; x++) {
+                uint32_t idx = static_cast<uint32_t>(grid.index(x, y, z));
+                auto cell = grid.get(x, y, z);
+                bool should_be_dynamic = is_solid(static_cast<MaterialId>(cell.material_id));
+                if (should_be_dynamic && zone && !zone->contains(x, y, z))
+                    should_be_dynamic = false;
+
+                if (should_be_dynamic && state.inv_mass[idx] == 0.0f) {
+                    // NEW dynamic cell (was static/air, now solid from demotion).
+                    // Initialize to cell center with zero velocity.
+                    Vec3 center = grid.cell_center(x, y, z);
+                    state.px[idx] = center.x;
+                    state.py[idx] = center.y;
+                    state.pz[idx] = center.z;
+                    state.prev_px[idx] = center.x;
+                    state.prev_py[idx] = center.y;
+                    state.prev_pz[idx] = center.z;
+                    state.vx[idx] = 0.0f;
+                    state.vy[idx] = 0.0f;
+                    state.vz[idx] = 0.0f;
+                    float density = get_material(static_cast<MaterialId>(cell.material_id)).density;
+                    float mass = density * cell_vol;
+                    state.inv_mass[idx] = (mass > 0.0f) ? 1.0f / mass : 0.0f;
+                } else if (!should_be_dynamic && state.inv_mass[idx] > 0.0f) {
+                    // Cell became static (removed from zone or turned to air).
+                    state.inv_mass[idx] = 0.0f;
+                }
+                // Existing dynamic cells: positions/velocities PRESERVED.
+            }
+        }
+    }
+
+    // Rebuild active cell index
+    state.active_cells.clear();
+    state.active_cells.reserve(total / 4);
+    for (uint32_t i = 0; i < total; i++) {
+        if (state.inv_mass[i] > 0.0f) {
+            state.active_cells.push_back(i);
+        }
+    }
+    state.active_count = static_cast<uint32_t>(state.active_cells.size());
+}
+
 // Context for parallel bond solve dispatch
 struct SolveCtx {
     SolverState* state;
