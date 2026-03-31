@@ -100,6 +100,7 @@ void Simulation::step(float dt) {
     // final elastic state solver-independent (only depends on convergence
     // quality, not on iteration order or fracture cascade timing).
     // ===================================================================
+    std::vector<uint32_t> demote_list;
     for (int sub = 0; sub < config.num_substeps; sub++) {
         // -------------------------------------------------------------------
         // 0. Apply sustained forces (wedges, weight, clamps)
@@ -133,7 +134,7 @@ void Simulation::step(float dt) {
         // -------------------------------------------------------------------
         // 2. Step rigid bodies (already-promoted fragments, no topology change)
         // -------------------------------------------------------------------
-        std::vector<uint32_t> demote_list;
+        demote_list.clear();
         step_rigid_bodies(entities, contact_cache, substep_dt, demote_list, config.cell_size);
 
         // Execute demotions
@@ -288,13 +289,13 @@ void Simulation::step(float dt) {
         if (cascade == MAX_CASCADE_STEPS - 1) break;
 
         // ---------------------------------------------------------------
-        // Cascade re-solve: rebuild topology, run a few substeps on the
-        // new (sparser) bond graph, recover forces for the next fracture
-        // evaluation. Fewer bonds = faster solve per substep.
+        // Cascade re-solve: run a few substeps with the same bond array.
+        // Broken bonds are already flagged — the solver skips them via
+        // `if (bonds.broken[b]) continue`. Positions and velocities from
+        // Phase 1 are preserved, so stress redistributes naturally to
+        // neighboring bonds. No topology rebuild needed here — that
+        // happens once after the cascade in the connectivity scan.
         // ---------------------------------------------------------------
-        generate_bonds(bonds, grid, zone.get());
-        init_solver_from_grid(solver_state, grid, zone.get());
-
         for (int sub = 0; sub < CASCADE_SUBSTEPS; sub++) {
             if (solver_dispatch)
                 solver_dispatch(solver_state, bonds, substep_dt,
