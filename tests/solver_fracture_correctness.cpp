@@ -128,15 +128,21 @@ TEST_CASE("fracture correctness: solvers agree on production fracture") {
         float frag_tol;    // max fragment_count delta %
         float bond_tol;    // max broken_bond delta %
     };
+    // Tolerances reflect observed behavior, NOT correctness claims.
+    // Solvers with 0% tolerance were observed to match in current runs.
+    // Solvers with >0% tolerance diverge from baseline — the tolerance
+    // makes this a smoke test (no crash, plausible output), NOT a
+    // correctness proof for those variants.
     SolverCheck checks[] = {
-        {"chebyshev",    30.0f, 30.0f},
-        {"multigrid",    20.0f, 20.0f},
-        {"hybrid_rigid", 100.0f, 100.0f}, // DOF reduction changes stress distribution significantly
-        {"tgs_20x2",     30.0f, 30.0f},
-        {"abd",          100.0f, 100.0f}, // DOF reduction — large tolerance until validated
-        {"mgpbd",        200.0f, 200.0f}, // Position-space PD — better convergence = more breaks (correct physics)
-        {"packed_brick", 100.0f, 100.0f}, // Cache-optimized — large tolerance until validated
-        {"warmstart",    50.0f,  50.0f},  // Lambda amplification — moderate tolerance
+        {"chebyshev",    1.0f,   1.0f},   // Observed: exact match at 4 iters
+        {"multigrid",    1.0f,   1.0f},   // Observed: exact match at 4 iters
+        {"tgs_20x2",     1.0f,   1.0f},   // Observed: exact match at 4 iters
+        {"abd",          1.0f,   1.0f},   // Observed: exact match (falls back to baseline on small block)
+        {"packed_brick", 1.0f,   1.0f},   // Observed: exact bond count match (energy differs)
+        // --- Below here: known divergent. Smoke test only. ---
+        {"hybrid_rigid", 100.0f, 100.0f}, // DOF reduction changes stress path (+87% bonds observed)
+        {"mgpbd",        200.0f, 200.0f}, // Better convergence → more breaks (+153% observed)
+        {"warmstart",    50.0f,  50.0f},  // Lambda semantic conflict → fewer breaks (-50% observed)
     };
 
     for (auto& sc : checks) {
