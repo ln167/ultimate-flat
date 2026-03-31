@@ -278,16 +278,50 @@ static void BM_Large_mgpbd(benchmark::State& bm) {
 }
 
 // ════════════════════════════════════════════════════════════════
+// Additional Tier 1 solvers (completing full comparison matrix)
+// ════════════════════════════════════════════════════════════════
 
+static void BM_Small_avx2(benchmark::State& s)         { ensure_fixtures(); run_solver_bench(s, g_small, solver_avx2_substep); }
+static void BM_Small_chebyshev(benchmark::State& s)     { ensure_fixtures(); run_solver_bench(s, g_small, solver_chebyshev_substep); }
+static void BM_Small_multigrid(benchmark::State& s)     { ensure_fixtures(); run_solver_bench(s, g_small, solver_multigrid_substep); }
+static void BM_Small_hybrid(benchmark::State& s)        { ensure_fixtures(); run_solver_bench(s, g_small, solver_hybrid_substep); }
+static void BM_Small_abd(benchmark::State& s)           { ensure_fixtures(); run_solver_bench(s, g_small, solver_abd_substep); }
+static void BM_Small_brick(benchmark::State& s)         { ensure_fixtures(); run_solver_bench(s, g_small, solver_brick_substep); }
+
+static void BM_Large_avx2(benchmark::State& s)         { ensure_fixtures(); run_solver_bench(s, g_large, solver_avx2_substep); }
+static void BM_Large_chebyshev(benchmark::State& s)     { ensure_fixtures(); run_solver_bench(s, g_large, solver_chebyshev_substep); }
+static void BM_Large_multigrid(benchmark::State& s)     { ensure_fixtures(); run_solver_bench(s, g_large, solver_multigrid_substep); }
+static void BM_Large_hybrid(benchmark::State& s)        { ensure_fixtures(); run_solver_bench(s, g_large, solver_hybrid_substep); }
+static void BM_Large_abd(benchmark::State& s)           { ensure_fixtures(); run_solver_bench(s, g_large, solver_abd_substep); }
+static void BM_Large_brick(benchmark::State& s)         { ensure_fixtures(); run_solver_bench(s, g_large, solver_brick_substep); }
+
+// ════════════════════════════════════════════════════════════════
+// Register ALL Tier 1 benchmarks — complete comparison matrix
+// ════════════════════════════════════════════════════════════════
+
+// --- Small scale (8x8x8 = 512 cells) ---
 BENCHMARK(BM_Small_baseline)   ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Small_avx2)       ->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_Small_warmstart)  ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Small_chebyshev)  ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Small_multigrid)  ->Unit(benchmark::kMillisecond);
+BENCHMARK(BM_Small_hybrid)     ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Small_abd)        ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Small_brick)      ->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_Small_pcg_jacobi) ->Unit(benchmark::kMillisecond);
 BENCHMARK(BM_Small_pcg_amg)    ->Unit(benchmark::kMillisecond);
 BENCHMARK(BM_Small_pcg_geomg)  ->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_Small_mgpbd)      ->Unit(benchmark::kMillisecond);
 
+// --- Large scale (16x16x16 = 4096 cells) ---
 BENCHMARK(BM_Large_baseline)   ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Large_avx2)       ->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_Large_warmstart)  ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Large_chebyshev)  ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Large_multigrid)  ->Unit(benchmark::kMillisecond);
+BENCHMARK(BM_Large_hybrid)     ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Large_abd)        ->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Large_brick)      ->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_Large_pcg_jacobi) ->Unit(benchmark::kMillisecond);
 BENCHMARK(BM_Large_pcg_amg)    ->Unit(benchmark::kMillisecond);
 BENCHMARK(BM_Large_pcg_geomg)  ->Unit(benchmark::kMicrosecond);
