@@ -3,6 +3,12 @@
 // constraint violation RMS below threshold (proving actual convergence).
 // This is a PASS/FAIL test, not a speed test.
 //
+// LIMITATION: With G0=2000 and 64 iterations, baseline produces 1 fragment
+// (no fracture). This test only proves solvers agree in the no-fracture
+// regime. For fracture correctness, see solver_fracture_correctness.cpp
+// which tests at production settings (4 iters) with rich multi-observable
+// comparison (broken bonds, fragment count, mass distribution, energy).
+//
 // See: docs/superpowers/specs/2026-03-30-solver-comparison-framework-design.md
 
 #include <doctest/doctest.h>

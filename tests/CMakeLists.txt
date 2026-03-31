@@ -95,3 +95,14 @@ add_executable(solver_correctness
 target_link_libraries(solver_correctness PRIVATE
     variant eval mfd engine_core doctest::doctest
 )
+
+# ---- Fracture correctness gate (production settings, rich observables) ----
+# Tests at 4 iterations with multi-observable comparison: broken bonds,
+# fragment count, largest fragment, bond energy. Not degenerate.
+add_executable(solver_fracture_correctness
+    test_main.cpp
+    solver_fracture_correctness.cpp
+)
+target_link_libraries(solver_fracture_correctness PRIVATE
+    variant eval mfd engine_core doctest::doctest
+)
