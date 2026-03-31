@@ -188,7 +188,13 @@ static float abd_effective_inv_mass(const AffineBody& b, int local_idx,
     // dot(r × n, I_inv * (r × n))
     float rot_term = rxn_x * Ir_x + rxn_y * Ir_y + rxn_z * Ir_z;
 
-    return (b.total_mass > 0 ? 1.0f / b.total_mass : 0) + rot_term;
+    float trans_term = (b.total_mass > 0 ? 1.0f / b.total_mass : 0);
+    // Clamp rotation term: prevent unbounded effective mass from
+    // near-degenerate inertia tensors (shouldn't happen with MIN_ABD_CELLS
+    // filtering, but defensive).
+    float max_rot = 100.0f * trans_term;
+    if (rot_term > max_rot) rot_term = max_rot;
+    return trans_term + rot_term;
 }
 
 // ── Apply correction to ABD body from interface bond ──
@@ -275,10 +281,12 @@ static void abd_project_orthogonality(AffineBody& b, float inv_dt2) {
         for (int j = i+1; j < 3; j++) {
             float dot_val = col[i][0]*col[j][0] + col[i][1]*col[j][1] + col[i][2]*col[j][2];
             if (std::abs(dot_val) < 1e-8f) continue;
-            // Push columns apart: subtract projection
+            // Push columns apart symmetrically: save old values first
             float scale = -dot_val * 0.5f / (1.0f + alpha);
-            col[i][0] += scale * col[j][0]; col[i][1] += scale * col[j][1]; col[i][2] += scale * col[j][2];
-            col[j][0] += scale * col[i][0]; col[j][1] += scale * col[i][1]; col[j][2] += scale * col[i][2];
+            float oi0 = col[i][0], oi1 = col[i][1], oi2 = col[i][2];
+            float oj0 = col[j][0], oj1 = col[j][1], oj2 = col[j][2];
+            col[i][0] += scale * oj0; col[i][1] += scale * oj1; col[i][2] += scale * oj2;
+            col[j][0] += scale * oi0; col[j][1] += scale * oi1; col[j][2] += scale * oi2;
         }
     }
 
@@ -328,9 +336,10 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         return;
     }
 
-    // Check if we need to rebuild ABD bodies (topology changed)
-    bool need_rebuild = (bonds.topology_version != s_abd_topology_ver) ||
-                        s_abd_cell_body.size() != state.count;
+    // Always rebuild ABD bodies each substep. The topology_version check
+    // is unsafe across simulation instances (static cache contamination).
+    // At our scale (<10K cells) the rebuild cost is negligible.
+    bool need_rebuild = true;
 
     if (s_abd_fallback && !need_rebuild) {
         // Still in fallback mode from previous substep
@@ -478,6 +487,16 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         }
 
         if (component.empty()) continue;
+
+        // Bodies smaller than MIN_ABD_CELLS get absorbed into band.
+        // ABD DOF reduction (3N → 12) only helps for N >> 12 cells.
+        // Thin/flat bodies also have degenerate inertia tensors.
+        constexpr uint32_t MIN_ABD_CELLS = 27; // 3x3x3 minimum
+        if (component.size() < MIN_ABD_CELLS) {
+            for (uint32_t idx : component) in_band[idx] = true;
+            band_count += static_cast<uint32_t>(component.size());
+            continue;
+        }
 
         int body_idx = static_cast<int>(bodies.size());
         bodies.emplace_back();
