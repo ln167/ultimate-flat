@@ -93,6 +93,13 @@ void Simulation::step(float dt) {
 
     float substep_dt = dt / static_cast<float>(config.num_substeps);
 
+    // ===================================================================
+    // PHASE 1: Solve physics (constant topology — no bonds break here)
+    // All substeps run with the same bond topology. The solver converges
+    // the elastic state without fracture interference. This makes the
+    // final elastic state solver-independent (only depends on convergence
+    // quality, not on iteration order or fracture cascade timing).
+    // ===================================================================
     for (int sub = 0; sub < config.num_substeps; sub++) {
         // -------------------------------------------------------------------
         // 0. Apply sustained forces (wedges, weight, clamps)
@@ -124,163 +131,12 @@ void Simulation::step(float dt) {
                            solver_workers.get(), config.use_simd);
 
         // -------------------------------------------------------------------
-        // 2. Damage / fracture from bond forces
-        //    Yield mode determines behavior:
-        //    BRITTLE:     force > yield -> instant break, no damage ramp (rock, glass)
-        //    DIRECTIONAL: damage accumulates, grain-dependent (wood)
-        //    PLASTIC:     future: rest distance changes (mud/clay via MPM)
-        //    DUCTILE:     future: plastic deform then break (metal)
-        //
-        // -------------------------------------------------------------------
-        bool any_broken = false;
-
-        for (uint32_t b = 0; b < bonds.count; b++) {
-            if (bonds.broken[b]) continue;
-
-            float bond_force = bonds.force[b];
-            float bond_yield = bonds.yield_force[b];
-
-            uint32_t ia = bonds.cell_a[b];
-            uint32_t ib = bonds.cell_b[b];
-
-            // Convert linear index back to xyz for grid access
-            int dim = grid.dim;
-            int ax = ia % dim;
-            int ay = (ia / dim) % dim;
-            int az = ia / (dim * dim);
-            int bx = ib % dim;
-            int by = (ib / dim) % dim;
-            int bz = ib / (dim * dim);
-
-            const MaterialDef& mat_a = get_material(static_cast<MaterialId>(grid.cells[ia].material_id));
-            const MaterialDef& mat_b = get_material(static_cast<MaterialId>(grid.cells[ib].material_id));
-
-            // Use the more brittle material's yield mode (weakest link)
-            YieldMode mode = mat_a.yield_mode;
-            if (mat_b.yield_mode == YieldMode::BRITTLE || mat_a.yield_mode == YieldMode::BRITTLE)
-                mode = YieldMode::BRITTLE;
-
-            bool should_break = false;
-
-            if (mode == YieldMode::BRITTLE) {
-                // BRITTLE: no damage accumulation. Binary: intact or broken.
-                // Force > yield -> instant break. The cascade propagates because
-                // breaking this bond redistributes stress to neighbors, which may
-                // then also exceed yield in subsequent substeps.
-                if (bond_force > bond_yield && bond_yield > 0.0f) {
-                    should_break = true;
-                }
-            } else {
-                // DIRECTIONAL / DUCTILE: gradual damage accumulation
-                // (Original behavior — kept for wood, metal, etc.)
-                cell_damage[ia] = accumulate_damage_f(cell_damage[ia], bond_force, bond_yield, substep_dt);
-                cell_damage[ib] = accumulate_damage_f(cell_damage[ib], bond_force, bond_yield, substep_dt);
-
-                grid.cells[ia].damage = damage_to_uint8(cell_damage[ia]);
-                grid.cells[ib].damage = damage_to_uint8(cell_damage[ib]);
-
-                float eff_yield_a = effective_bond_yield_f(cell_damage[ia], mat_a, config.cell_size);
-                float eff_yield_b = effective_bond_yield_f(cell_damage[ib], mat_b, config.cell_size);
-                bonds.yield_force[b] = std::min(eff_yield_a, eff_yield_b);
-
-                if (bond_force > bonds.yield_force[b] && bonds.yield_force[b] > 0.0f) {
-                    should_break = true;
-                }
-            }
-
-            // -----------------------------------------------------------
-            // 3. Break bond if yield exceeded
-            // -----------------------------------------------------------
-            if (should_break) {
-                bonds.broken[b] = 1;
-                any_broken = true;
-
-                // Emit fracture event
-                Vec3 pos_a = grid.cell_center(ax, ay, az);
-                Vec3 pos_b = grid.cell_center(bx, by, bz);
-                Vec3 mid = (pos_a + pos_b) * 0.5f;
-                events.push({
-                    EventType::BOND_FRACTURE,
-                    static_cast<MaterialId>(grid.cells[ia].material_id),
-                    static_cast<MaterialId>(grid.cells[ib].material_id),
-                    mid,
-                    bond_force
-                });
-            }
-        }
-
-        // -------------------------------------------------------------------
-        // 4. Sync damage to grid (but do NOT regenerate bonds here)
-        // Broken bonds must STAY broken so the connectivity scan can detect
-        // detached regions. Bonds are only regenerated when topology actually
-        // changes (cells added/removed via chisel, promotion, or demotion).
-        // -------------------------------------------------------------------
-        if (any_broken) {
-            sync_damage_to_grid(cell_damage, grid);
-            bonds.topology_version++; // fracture changed bond topology — warmstart invalidation signal
-        }
-
-        // -------------------------------------------------------------------
-        // 5. Connectivity scan -> find detached regions
-        //    Only scan when bonds broke this substep OR when topology changed
-        //    externally (chisel/rebuild). Skip if no bonds exist.
-        //    When zone is set, only scan zone cells.
-        // -------------------------------------------------------------------
-        std::vector<Region> detached;
-        if ((any_broken || needs_connectivity_scan) && bonds.count > 0) {
-            detached = find_detached_regions(grid, bonds, zone.get());
-            needs_connectivity_scan = false;
-        }
-
-        // -------------------------------------------------------------------
-        // 6. Promote detached regions immediately
-        // -------------------------------------------------------------------
-        bool topology_changed = false;
-        for (auto& region : detached) {
-            PromotedEntity ent = promote_region(grid, region, next_entity_id++);
-
-            // Transfer velocity from solver state to the entity
-            Vec3 avg_vel = {0, 0, 0};
-            int vel_count = 0;
-            for (auto& [cx, cy, cz] : region.cells) {
-                uint32_t idx = static_cast<uint32_t>(grid.index(cx, cy, cz));
-                if (idx < solver_state.count && solver_state.inv_mass[idx] > 0.0f) {
-                    avg_vel = avg_vel + solver_state.get_vel(idx);
-                    vel_count++;
-                }
-            }
-            if (vel_count > 0) {
-                ent.velocity = avg_vel * (1.0f / static_cast<float>(vel_count));
-                // Cap fragment velocity to physically reasonable range.
-                // The solver needs high forces to break bonds, but real rock fragments
-                // from a sledgehammer move at 5-15 m/s, not 90.
-                constexpr float MAX_FRAGMENT_SPEED = 15.0f; // m/s
-                float speed = len(ent.velocity);
-                if (speed > MAX_FRAGMENT_SPEED) {
-                    ent.velocity = ent.velocity * (MAX_FRAGMENT_SPEED / speed);
-                }
-            }
-
-            entities.push_back(std::move(ent));
-            topology_changed = true;
-        }
-
-        if (topology_changed) {
-            // Rebuild bonds and solver after promotion cleared cells
-            sync_damage_from_grid(cell_damage, grid);
-            generate_bonds(bonds, grid, zone.get());
-            init_solver_from_grid(solver_state, grid, zone.get());
-        }
-
-        // -------------------------------------------------------------------
-        // 7. Step rigid bodies
+        // 2. Step rigid bodies (already-promoted fragments, no topology change)
         // -------------------------------------------------------------------
         std::vector<uint32_t> demote_list;
         step_rigid_bodies(entities, contact_cache, substep_dt, demote_list, config.cell_size);
 
-        // -------------------------------------------------------------------
-        // 8. Execute demotions from demote_list
-        // -------------------------------------------------------------------
+        // Execute demotions
         bool any_demoted = false;
         if (!demote_list.empty()) {
             for (uint32_t eid : demote_list) {
@@ -288,7 +144,6 @@ void Simulation::step(float dt) {
                     if (entities[i].entity_id == eid) {
                         DemoteResult result = demote_entity(grid, entities[i]);
                         if (result.success) {
-                            // Emit demotion event
                             events.push({
                                 EventType::ENTITY_GROUND_HIT,
                                 entities[i].primary_material,
@@ -305,16 +160,195 @@ void Simulation::step(float dt) {
                 }
             }
         }
-
-        // -------------------------------------------------------------------
-        // 9. Rebuild bonds if demotions happened
-        // -------------------------------------------------------------------
         if (any_demoted) {
             sync_damage_from_grid(cell_damage, grid);
             generate_bonds(bonds, grid, zone.get());
             init_solver_from_grid(solver_state, grid, zone.get());
         }
+    }
 
+    // ===================================================================
+    // PHASE 2: Fracture cascade on the converged elastic state
+    // The solver has fully processed the timestep. Bond energies/forces
+    // now reflect the equilibrium stress field, not partial convergence.
+    // This makes fracture decisions solver-independent.
+    //
+    // Cascade: when bonds break, stress redistributes to neighbors.
+    // For brittle rock, this can trigger further breaks within one frame.
+    // We iterate: evaluate fracture -> rebuild topology -> re-solve ->
+    // recover forces -> evaluate again, until stable or budget exhausted.
+    // ===================================================================
+    const int MAX_CASCADE_STEPS = 8;
+    const int CASCADE_SUBSTEPS = 3;
+    bool any_broken = false; // tracks whether ANY cascade iteration broke bonds
+
+    for (int cascade = 0; cascade < MAX_CASCADE_STEPS; cascade++) {
+        // ---------------------------------------------------------------
+        // 3. Damage / fracture from converged bond state
+        //    BRITTLE:     E_bond > G_critical (Griffith energy criterion)
+        //    DIRECTIONAL: damage accumulates from bond forces (wood)
+        // ---------------------------------------------------------------
+        bool broke_this_iteration = false;
+
+        for (uint32_t b = 0; b < bonds.count; b++) {
+            if (bonds.broken[b]) continue;
+
+            float bond_force = bonds.force[b];
+            float bond_yield = bonds.yield_force[b];
+
+            uint32_t ia = bonds.cell_a[b];
+            uint32_t ib = bonds.cell_b[b];
+
+            int dim = grid.dim;
+            int ax = ia % dim;
+            int ay = (ia / dim) % dim;
+            int az = ia / (dim * dim);
+            int bx = ib % dim;
+            int by = (ib / dim) % dim;
+            int bz = ib / (dim * dim);
+
+            const MaterialDef& mat_a = get_material(static_cast<MaterialId>(grid.cells[ia].material_id));
+            const MaterialDef& mat_b = get_material(static_cast<MaterialId>(grid.cells[ib].material_id));
+
+            YieldMode mode = mat_a.yield_mode;
+            if (mat_b.yield_mode == YieldMode::BRITTLE || mat_a.yield_mode == YieldMode::BRITTLE)
+                mode = YieldMode::BRITTLE;
+
+            bool should_break = false;
+
+            if (mode == YieldMode::BRITTLE) {
+                // BRITTLE: Griffith energy criterion. Solver-independent.
+                float dx = solver_state.px[ia] - solver_state.px[ib];
+                float dy = solver_state.py[ia] - solver_state.py[ib];
+                float dz = solver_state.pz[ia] - solver_state.pz[ib];
+                float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                float C = dist - bonds.rest_distance[b];
+                float k_bond = (bonds.compliance[b] > 1e-30f) ? 1.0f / bonds.compliance[b] : 0.0f;
+                float E_bond = 0.5f * k_bond * C * C;
+
+                float G0 = std::min(mat_a.fracture_energy, mat_b.fracture_energy);
+                float cs = config.cell_size;
+                float G_critical = G0 * cs * cs;
+
+                if (E_bond > G_critical && G_critical > 0.0f) {
+                    should_break = true;
+                }
+            } else {
+                // DIRECTIONAL / DUCTILE: damage accumulation (uses dt, not substep_dt,
+                // since this now runs once per frame, not once per substep).
+                // Only accumulate damage on the first cascade iteration — subsequent
+                // iterations only check brittle energy redistribution.
+                if (cascade == 0) {
+                    cell_damage[ia] = accumulate_damage_f(cell_damage[ia], bond_force, bond_yield, dt);
+                    cell_damage[ib] = accumulate_damage_f(cell_damage[ib], bond_force, bond_yield, dt);
+
+                    grid.cells[ia].damage = damage_to_uint8(cell_damage[ia]);
+                    grid.cells[ib].damage = damage_to_uint8(cell_damage[ib]);
+
+                    float eff_yield_a = effective_bond_yield_f(cell_damage[ia], mat_a, config.cell_size);
+                    float eff_yield_b = effective_bond_yield_f(cell_damage[ib], mat_b, config.cell_size);
+                    bonds.yield_force[b] = std::min(eff_yield_a, eff_yield_b);
+                }
+
+                if (bond_force > bonds.yield_force[b] && bonds.yield_force[b] > 0.0f) {
+                    should_break = true;
+                }
+            }
+
+            if (should_break) {
+                bonds.broken[b] = 1;
+                broke_this_iteration = true;
+
+                Vec3 pos_a = grid.cell_center(ax, ay, az);
+                Vec3 pos_b = grid.cell_center(bx, by, bz);
+                Vec3 mid = (pos_a + pos_b) * 0.5f;
+                events.push({
+                    EventType::BOND_FRACTURE,
+                    static_cast<MaterialId>(grid.cells[ia].material_id),
+                    static_cast<MaterialId>(grid.cells[ib].material_id),
+                    mid,
+                    bond_force
+                });
+            }
+        }
+
+        if (broke_this_iteration) any_broken = true;
+
+        // No bonds broke this iteration — crack front is stable, done.
+        if (!broke_this_iteration) break;
+
+        // ---------------------------------------------------------------
+        // 4. Topology update from fracture
+        // ---------------------------------------------------------------
+        sync_damage_to_grid(cell_damage, grid);
+        bonds.topology_version++;
+
+        // If this is the last cascade step (budget exhausted), skip re-solve
+        // — we'll still do connectivity scan below.
+        if (cascade == MAX_CASCADE_STEPS - 1) break;
+
+        // ---------------------------------------------------------------
+        // Cascade re-solve: rebuild topology, run a few substeps on the
+        // new (sparser) bond graph, recover forces for the next fracture
+        // evaluation. Fewer bonds = faster solve per substep.
+        // ---------------------------------------------------------------
+        generate_bonds(bonds, grid, zone.get());
+        init_solver_from_grid(solver_state, grid, zone.get());
+
+        for (int sub = 0; sub < CASCADE_SUBSTEPS; sub++) {
+            if (solver_dispatch)
+                solver_dispatch(solver_state, bonds, substep_dt,
+                                config.num_iterations, solver_workers.get(),
+                                config.use_simd);
+            else
+                solver_substep(solver_state, bonds, substep_dt, config.num_iterations,
+                               solver_workers.get(), config.use_simd);
+        }
+
+        // Recover forces from re-solved state for next fracture evaluation
+        float inv_dt2 = 1.0f / (substep_dt * substep_dt);
+        recover_bond_forces(solver_state, bonds, inv_dt2);
+    }
+
+    // -------------------------------------------------------------------
+    // 5. Connectivity scan + promote detached regions
+    // -------------------------------------------------------------------
+    std::vector<Region> detached;
+    if ((any_broken || needs_connectivity_scan) && bonds.count > 0) {
+        detached = find_detached_regions(grid, bonds, zone.get());
+        needs_connectivity_scan = false;
+    }
+
+    bool topology_changed = false;
+    for (auto& region : detached) {
+        PromotedEntity ent = promote_region(grid, region, next_entity_id++);
+
+        Vec3 avg_vel = {0, 0, 0};
+        int vel_count = 0;
+        for (auto& [cx, cy, cz] : region.cells) {
+            uint32_t idx = static_cast<uint32_t>(grid.index(cx, cy, cz));
+            if (idx < solver_state.count && solver_state.inv_mass[idx] > 0.0f) {
+                avg_vel = avg_vel + solver_state.get_vel(idx);
+                vel_count++;
+            }
+        }
+        if (vel_count > 0) {
+            ent.velocity = avg_vel * (1.0f / static_cast<float>(vel_count));
+            constexpr float MAX_FRAGMENT_SPEED = 15.0f;
+            float speed = len(ent.velocity);
+            if (speed > MAX_FRAGMENT_SPEED) {
+                ent.velocity = ent.velocity * (MAX_FRAGMENT_SPEED / speed);
+            }
+        }
+
+        entities.push_back(std::move(ent));
+        topology_changed = true;
+    }
+
+    if (topology_changed) {
+        sync_damage_from_grid(cell_damage, grid);
+        generate_bonds(bonds, grid, zone.get());
+        init_solver_from_grid(solver_state, grid, zone.get());
     }
 
     // Write final float damage values back to grid cells
