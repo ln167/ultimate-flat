@@ -185,8 +185,8 @@ void Simulation::step(float dt) {
     // We iterate: evaluate fracture -> rebuild topology -> re-solve ->
     // recover forces -> evaluate again, until stable or budget exhausted.
     // ===================================================================
-    const int MAX_CASCADE_STEPS = 8;
-    const int CASCADE_SUBSTEPS = 3;
+    const int MAX_CASCADE_STEPS = 4;
+    const int CASCADE_SUBSTEPS = 2;
     bool any_broken = false; // tracks whether ANY cascade iteration broke bonds
 
     for (int cascade = 0; cascade < MAX_CASCADE_STEPS; cascade++) {

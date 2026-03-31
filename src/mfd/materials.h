@@ -42,12 +42,12 @@ struct MaterialDef {
 inline constexpr MaterialDef MATERIAL_TABLE[MAT_COUNT] = {
     // density  stiffness  yield_str  G0       fric  damp  grain_dir        aniso  yield_mode
     {  0.0f,    0.0f,      0.0f,      0.0f,    0.0f, 0.0f, {0,0,0},        1.0f,  YieldMode::BRITTLE},    // AIR (irrelevant)
-    {2500.0f,   5e7f,      1e7f,      50.0f,   0.7f, 0.1f, {0,0,0},        1.0f,  YieldMode::BRITTLE},    // STONE — instant break, cascade
-    { 600.0f,   1.2e7f,    5e6f,      52.0f,   0.5f, 0.2f, {0,0,1},        0.15f, YieldMode::DIRECTIONAL},// WOOD — damage along grain
-    {1500.0f,   5e4f,      1e5f,      5.0f,    0.6f, 0.5f, {0,0,0},        1.0f,  YieldMode::PLASTIC},    // SOIL — deforms, doesn't fracture
+    {2500.0f,   5e7f,      1e7f,      2000.f,  0.7f, 0.1f, {0,0,0},        1.0f,  YieldMode::BRITTLE},    // STONE — instant break, cascade
+    { 600.0f,   1.2e7f,    5e6f,      2100.f,  0.5f, 0.2f, {0,0,1},        0.15f, YieldMode::DIRECTIONAL},// WOOD — damage along grain
+    {1500.0f,   5e4f,      1e5f,      200.f,   0.6f, 0.5f, {0,0,0},        1.0f,  YieldMode::PLASTIC},    // SOIL — deforms, doesn't fracture
     {1000.0f,   0.0f,      0.0f,      0.0f,    0.0f, 1.0f, {0,0,0},        1.0f,  YieldMode::PLASTIC},    // WATER (future: MPM)
-    {2400.0f,   3e7f,      5e6f,      20.0f,   0.5f, 0.3f, {0,1,0},        0.25f, YieldMode::BRITTLE},    // SHALE — brittle along layers
-    {2200.0f,   2e7f,      3e6f,      10.0f,   0.6f, 0.4f, {0,1,0},        0.6f,  YieldMode::BRITTLE},    // SANDSTONE — brittle, crumbly
+    {2400.0f,   3e7f,      5e6f,      800.f,   0.5f, 0.3f, {0,1,0},        0.25f, YieldMode::BRITTLE},    // SHALE — brittle along layers
+    {2200.0f,   2e7f,      3e6f,      400.f,   0.6f, 0.4f, {0,1,0},        0.6f,  YieldMode::BRITTLE},    // SANDSTONE — brittle, crumbly
 };
 
 inline const MaterialDef& get_material(MaterialId id) {
