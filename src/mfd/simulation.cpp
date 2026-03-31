@@ -192,7 +192,7 @@ void Simulation::step(float dt) {
     for (int cascade = 0; cascade < MAX_CASCADE_STEPS; cascade++) {
         // ---------------------------------------------------------------
         // 3. Damage / fracture from converged bond state
-        //    BRITTLE:     E_bond > G_critical (Griffith energy criterion)
+        //    BRITTLE:     E_bond > G_critical (lattice bond energy threshold, Griffith-inspired)
         //    DIRECTIONAL: damage accumulates from bond forces (wood)
         // ---------------------------------------------------------------
         bool broke_this_iteration = false;
@@ -224,7 +224,7 @@ void Simulation::step(float dt) {
             bool should_break = false;
 
             if (mode == YieldMode::BRITTLE) {
-                // BRITTLE: Griffith energy criterion. Solver-independent.
+                // BRITTLE: lattice bond energy threshold (Griffith-inspired). Solver-independent.
                 float dx = solver_state.px[ia] - solver_state.px[ib];
                 float dy = solver_state.py[ia] - solver_state.py[ib];
                 float dz = solver_state.pz[ia] - solver_state.pz[ib];
