@@ -7,7 +7,7 @@
 enum class YieldMode : uint8_t {
     BRITTLE,      // rock, glass, ice: force > yield -> instant break, no damage ramp
     DIRECTIONAL,  // wood: damage accumulates, direction-dependent (grain)
-    PLASTIC,      // clay, mud: rest distance changes, material flows (future: MPM)
+    PLASTIC,      // clay, mud: rest distance changes, material flows (NOT IMPLEMENTED — skips fracture eval)
     DUCTILE,      // metal: elastic -> plastic -> fracture at ultimate strength
 };
 

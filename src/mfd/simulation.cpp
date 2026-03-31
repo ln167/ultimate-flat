@@ -244,6 +244,11 @@ void Simulation::step(float dt) {
                 if (E_bond > G_critical && G_critical > 0.0f) {
                     should_break = true;
                 }
+            } else if (mode == YieldMode::PLASTIC) {
+                // PLASTIC (soil, clay): should deform and change rest shape, not fracture.
+                // NOT IMPLEMENTED — rest-shape modification requires MPM or plastic flow model.
+                // Skip fracture evaluation entirely for plastic materials.
+                continue;
             } else {
                 // DIRECTIONAL / DUCTILE: damage accumulation (uses dt, not substep_dt,
                 // since this now runs once per frame, not once per substep).
