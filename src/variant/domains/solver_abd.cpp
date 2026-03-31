@@ -336,10 +336,12 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         return;
     }
 
-    // Always rebuild ABD bodies each substep. The topology_version check
-    // is unsafe across simulation instances (static cache contamination).
-    // At our scale (<10K cells) the rebuild cost is negligible.
-    bool need_rebuild = true;
+    // Rebuild when topology changes OR when a new simulation starts.
+    // Detect new simulation by checking if state.count changed (different grid dim)
+    // or if topology_version went backwards (new sim starts at low version).
+    bool need_rebuild = (bonds.topology_version != s_abd_topology_ver) ||
+                        s_abd_cell_body.size() != state.count ||
+                        bonds.topology_version < s_abd_topology_ver;
 
     if (s_abd_fallback && !need_rebuild) {
         // Still in fallback mode from previous substep
@@ -661,8 +663,30 @@ do_substep:
         }
     }
 
-    // ── 6. Force recovery: solver-independent constitutive relation ──
+    // ── 6. Force recovery ──
+    // For band-only bonds: constitutive recovery works (same as baseline).
+    // For interface bonds (one endpoint in ABD body): the constitutive
+    // relation lambda = -C/alpha_tilde gives ~0 because the ABD body
+    // is nearly rigid (C→0). But the REAL transmitted force is in the
+    // accumulated solver lambda. Save interface lambdas before recovery
+    // overwrites them, then restore.
+    std::vector<float> saved_lambda(bonds.count);
+    if (bonds.count > 0)
+        std::memcpy(saved_lambda.data(), bonds.lambda.data(), bonds.count * sizeof(float));
+
     recover_bond_forces(state, bonds, inv_dt2);
+
+    // Restore accumulated lambda for interface bonds (at least one ABD endpoint)
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) continue;
+        uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
+        bool a_abd = (ia < cell_body.size() && cell_body[ia] >= 0);
+        bool b_abd = (ib < cell_body.size() && cell_body[ib] >= 0);
+        if (a_abd || b_abd) {
+            bonds.lambda[b] = saved_lambda[b];
+            bonds.force[b] = std::abs(saved_lambda[b]) * inv_dt2;
+        }
+    }
 
     // ── 7. Velocity update ──
     float inv_dt = 1.0f / dt;

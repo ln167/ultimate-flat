@@ -96,6 +96,15 @@ target_link_libraries(solver_correctness PRIVATE
     variant eval mfd engine_core doctest::doctest
 )
 
+# ---- ABD at scale: validates DOF reduction thesis on large blocks ----
+add_executable(test_abd_scale
+    test_main.cpp
+    test_abd_scale.cpp
+)
+target_link_libraries(test_abd_scale PRIVATE
+    variant eval mfd engine_core doctest::doctest
+)
+
 # ---- Fracture correctness gate (production settings, rich observables) ----
 # Tests at 4 iterations with multi-observable comparison: broken bonds,
 # fragment count, largest fragment, bond energy. Not degenerate.
