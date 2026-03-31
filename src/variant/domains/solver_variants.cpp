@@ -134,6 +134,26 @@ void register_solver_variants() {
     // The state of the art: reformulate XPBD as a global linear system,
     // solve with PCG + AMG V-cycle. Fixes low-frequency convergence stalling.
 
+    // PCG + Jacobi (textbook, no multigrid)
+    {
+        VariantDef v;
+        v.name = "pcg_jacobi";
+        v.description = "PCG + Jacobi preconditioner, lambda-space (textbook PCG)";
+        v.solver_fn = solver_pcg_jacobi_substep;
+        v.experimental = false;
+        register_variant(v);
+    }
+
+    // PCG + AMG (our lambda-space formulation with algebraic multigrid)
+    {
+        VariantDef v;
+        v.name = "pcg_amg";
+        v.description = "PCG + algebraic MG preconditioner, lambda-space (our formulation + AMG)";
+        v.solver_fn = solver_pcg_amg_substep;
+        v.experimental = true; // until validated
+        register_variant(v);
+    }
+
     // PCG + geometric MG (our formulation, not a paper)
     {
         VariantDef v;
@@ -141,6 +161,16 @@ void register_solver_variants() {
         v.description = "PCG + geometric MG preconditioner, lambda-space (our formulation, no paper)";
         v.solver_fn = solver_pcg_geomg_substep;
         v.experimental = true; // unvalidated
+        register_variant(v);
+    }
+
+    // MGPBD: the actual Li 2025 paper (position-space PD + AMG)
+    {
+        VariantDef v;
+        v.name = "mgpbd";
+        v.description = "Projective Dynamics + AMG global solve (Li 2025, position-space)";
+        v.solver_fn = solver_mgpbd_substep;
+        v.experimental = true; // until validated against reference
         register_variant(v);
     }
 }

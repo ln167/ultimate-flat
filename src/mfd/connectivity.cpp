@@ -1,26 +1,47 @@
+// Connectivity -- find connected regions via BFS on intact bonds.
+// Uses flat CSR adjacency (two allocations) instead of vector<vector<uint32_t>>.
+// See: docs/solver-algorithms.md, Algorithm 8 (Flat CSR Connectivity)
 #include "mfd/connectivity.h"
 #include "mfd/interaction_zone.h"
 #include "mfd/voxel_grid.h"
 #include "mfd/bonds.h"
-#include <queue>
-#include <unordered_map>
 
 std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds,
                                  const InteractionZone* zone) {
-    // Build adjacency from intact bonds
     uint32_t total_cells = static_cast<uint32_t>(grid.dim * grid.dim * grid.dim);
-    std::vector<std::vector<uint32_t>> adj(total_cells);
+
+    // ── Build CSR adjacency from intact bonds (2 flat arrays, no per-cell vectors) ──
+    std::vector<uint32_t> counts(total_cells, 0);
     for (uint32_t b = 0; b < bonds.count; b++) {
         if (bonds.broken[b]) continue;
-        adj[bonds.cell_a[b]].push_back(bonds.cell_b[b]);
-        adj[bonds.cell_b[b]].push_back(bonds.cell_a[b]);
+        counts[bonds.cell_a[b]]++;
+        counts[bonds.cell_b[b]]++;
     }
 
-    // BFS to find connected components.
-    // When zone is set, only seed from zone cells. BFS still follows bonds
-    // outside the zone so we can detect grounded regions (y==0).
+    std::vector<uint32_t> offsets(total_cells + 1);
+    offsets[0] = 0;
+    for (uint32_t i = 0; i < total_cells; i++) {
+        offsets[i + 1] = offsets[i] + counts[i];
+    }
+
+    std::vector<uint32_t> neighbors(offsets[total_cells]);
+    std::vector<uint32_t> fill_pos(total_cells);
+    for (uint32_t i = 0; i < total_cells; i++) {
+        fill_pos[i] = offsets[i];
+    }
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) continue;
+        uint32_t a = bonds.cell_a[b];
+        uint32_t b_cell = bonds.cell_b[b];
+        neighbors[fill_pos[a]++] = b_cell;
+        neighbors[fill_pos[b_cell]++] = a;
+    }
+
+    // ── BFS to find connected components ──
     std::vector<bool> visited(total_cells, false);
     std::vector<Region> regions;
+    std::vector<uint32_t> queue; // flat BFS queue (push_back + index)
+    queue.reserve(1024);
 
     int x_lo = 0, x_hi = grid.dim - 1;
     int y_lo = 0, y_hi = grid.dim - 1;
@@ -39,17 +60,18 @@ std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds,
                 if (!is_solid(static_cast<MaterialId>(cell.material_id))) continue;
                 if (visited[idx]) continue;
 
-                // BFS from this cell
+                // BFS
                 Region region;
-                std::queue<uint32_t> frontier;
-                frontier.push(idx);
+                queue.clear();
+                queue.push_back(idx);
                 visited[idx] = true;
-                std::unordered_map<uint8_t, int> mat_counts;
 
-                while (!frontier.empty()) {
-                    uint32_t curr = frontier.front();
-                    frontier.pop();
-                    // Convert linear index back to xyz
+                // Material counting with fixed array instead of unordered_map
+                int mat_counts[256] = {};
+                size_t front = 0;
+
+                while (front < queue.size()) {
+                    uint32_t curr = queue[front++];
                     int cx = curr % grid.dim;
                     int cy = (curr / grid.dim) % grid.dim;
                     int cz = curr / (grid.dim * grid.dim);
@@ -59,20 +81,24 @@ std::vector<Region> find_regions(const VoxelGrid& grid, const BondSystem& bonds,
                     if (cy == 0) region.is_grounded = true;
                     mat_counts[c.material_id]++;
 
-                    for (uint32_t neighbor : adj[curr]) {
+                    // CSR neighbor iteration (no heap allocation per cell)
+                    uint32_t n_start = offsets[curr];
+                    uint32_t n_end = offsets[curr + 1];
+                    for (uint32_t n = n_start; n < n_end; n++) {
+                        uint32_t neighbor = neighbors[n];
                         if (!visited[neighbor]) {
                             visited[neighbor] = true;
-                            frontier.push(neighbor);
+                            queue.push_back(neighbor);
                         }
                     }
                 }
 
                 // Determine primary material
                 int max_count = 0;
-                for (auto& [mat, cnt] : mat_counts) {
-                    if (cnt > max_count) {
-                        max_count = cnt;
-                        region.primary_material = static_cast<MaterialId>(mat);
+                for (int m = 0; m < 256; m++) {
+                    if (mat_counts[m] > max_count) {
+                        max_count = mat_counts[m];
+                        region.primary_material = static_cast<MaterialId>(m);
                     }
                 }
 

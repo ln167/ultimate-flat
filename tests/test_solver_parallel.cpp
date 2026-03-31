@@ -12,7 +12,6 @@
 #include "mfd/solver_parallel.h"
 #include "mfd/bonds.h"
 #include "mfd/materials.h"
-#include "mfd/bench_tracker.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>

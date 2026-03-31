@@ -70,5 +70,6 @@ BENCHMARK_CAPTURE(BM_VariantRun, abd, "abd")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, chebyshev, "chebyshev")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, warmstart_chebyshev, "warmstart_chebyshev")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, pcg_geomg, "pcg_geomg")->Unit(benchmark::kMillisecond);
+BENCHMARK_CAPTURE(BM_VariantRun, mgpbd, "mgpbd")->Unit(benchmark::kMillisecond);
 
 BENCHMARK_MAIN();

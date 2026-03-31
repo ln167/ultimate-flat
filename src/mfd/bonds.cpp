@@ -4,12 +4,21 @@
 #include "mfd/materials.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 void BondSystem::clear() {
     compliance.clear(); force.clear(); lambda.clear();
     rest_distance.clear(); yield_force.clear(); broken.clear();
     cell_a.clear(); cell_b.clear();
     count = 0;
+    topology_version++;
+}
+
+void BondSystem::invalidate_lambdas() {
+    if (count > 0) {
+        std::memset(lambda.data(), 0, count * sizeof(float));
+    }
+    topology_version++;
 }
 
 void BondSystem::reserve(uint32_t n) {

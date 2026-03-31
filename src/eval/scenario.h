@@ -70,6 +70,7 @@ struct ScenarioContext {
     int current_frame = 0;
     int total_frames = 0;
     bool topology_dirty = false;
+    uint32_t seed = 42;  // deterministic seed — used by scenario randomization
 
     RunnerStatus status = RunnerStatus::COMPLETED;
     std::string abort_reason;

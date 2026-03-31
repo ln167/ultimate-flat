@@ -4,6 +4,7 @@
 #include "mfd/bonds.h"
 #include "mfd/voxel_grid.h"
 #include "mfd/materials.h"
+#include "profiler.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -14,6 +15,8 @@ void SolverState::init(uint32_t n) {
     prev_px.assign(n, 0.0f); prev_py.assign(n, 0.0f); prev_pz.assign(n, 0.0f);
     vx.assign(n, 0.0f); vy.assign(n, 0.0f); vz.assign(n, 0.0f);
     inv_mass.assign(n, 0.0f);
+    active_cells.clear();
+    active_count = 0;
 }
 
 void init_solver_from_grid(SolverState& state, const VoxelGrid& grid,
@@ -48,6 +51,17 @@ void init_solver_from_grid(SolverState& state, const VoxelGrid& grid,
             }
         }
     }
+
+    // Build active cell index: only cells with positive inv_mass.
+    // Predict and velocity loops iterate this instead of scanning all cells.
+    state.active_cells.clear();
+    state.active_cells.reserve(total / 4); // rough estimate
+    for (uint32_t i = 0; i < total; i++) {
+        if (state.inv_mass[i] > 0.0f) {
+            state.active_cells.push_back(i);
+        }
+    }
+    state.active_count = static_cast<uint32_t>(state.active_cells.size());
 }
 
 // Context for parallel bond solve dispatch
@@ -126,60 +140,110 @@ static void solve_bonds_range(void* ctx_ptr, uint32_t local_start, uint32_t loca
     }
 }
 
+void recover_bond_forces(SolverState& state, BondSystem& bonds, float inv_dt2) {
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) {
+            bonds.lambda[b] = 0.0f;
+            bonds.force[b] = 0.0f;
+            continue;
+        }
+        uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
+        float dx = state.px[ia] - state.px[ib];
+        float dy = state.py[ia] - state.py[ib];
+        float dz = state.pz[ia] - state.pz[ib];
+        float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        float C = dist - bonds.rest_distance[b];
+        float alpha_tilde = bonds.compliance[b] * inv_dt2;
+        // Constitutive relation: lambda = -C / alpha_tilde
+        // For very stiff bonds (tiny alpha_tilde), C is also tiny at convergence,
+        // so lambda = -C/alpha_tilde is well-defined and represents the physical force.
+        bonds.lambda[b] = (alpha_tilde > 1e-30f) ? -C / alpha_tilde : 0.0f;
+        bonds.force[b] = std::abs(bonds.lambda[b]) * inv_dt2;
+    }
+}
+
 void solver_substep(SolverState& state, BondSystem& bonds, float dt,
                     int num_iterations, SolverWorkers* workers, bool use_simd) {
     float inv_dt2 = 1.0f / (dt * dt);
+    const uint32_t* __restrict ac = state.active_cells.data();
+    uint32_t ac_count = state.active_count;
 
     // 1. PREDICT: x_pred = x + v*dt, with gravity
-    float neg_g_dt = -9.81f * dt;
-    for (uint32_t i = 0; i < state.count; i++) {
-        if (state.inv_mass[i] <= 0.0f) continue;
-        state.prev_px[i] = state.px[i];
-        state.prev_py[i] = state.py[i];
-        state.prev_pz[i] = state.pz[i];
-        state.vy[i] += neg_g_dt;
-        state.px[i] += state.vx[i] * dt;
-        state.py[i] += state.vy[i] * dt;
-        state.pz[i] += state.vz[i] * dt;
+    {
+        PROFILE_SCOPE("predict");
+        float neg_g_dt = -9.81f * dt;
+        if (ac_count > 0) {
+            for (uint32_t a = 0; a < ac_count; a++) {
+                uint32_t i = ac[a];
+                state.prev_px[i] = state.px[i];
+                state.prev_py[i] = state.py[i];
+                state.prev_pz[i] = state.pz[i];
+                state.vy[i] += neg_g_dt;
+                state.px[i] += state.vx[i] * dt;
+                state.py[i] += state.vy[i] * dt;
+                state.pz[i] += state.vz[i] * dt;
+            }
+        } else {
+            for (uint32_t i = 0; i < state.count; i++) {
+                if (state.inv_mass[i] <= 0.0f) continue;
+                state.prev_px[i] = state.px[i];
+                state.prev_py[i] = state.py[i];
+                state.prev_pz[i] = state.pz[i];
+                state.vy[i] += neg_g_dt;
+                state.px[i] += state.vx[i] * dt;
+                state.py[i] += state.vy[i] * dt;
+                state.pz[i] += state.vz[i] * dt;
+            }
+        }
     }
 
-    // 2. Reset lambdas (memset is faster than a loop for zeroing)
+    // 2. Reset lambdas
     if (bonds.count > 0) {
         std::memset(bonds.lambda.data(), 0, bonds.count * sizeof(float));
     }
 
     // 3. SOLVE: N iterations x 6 colors
-    bool use_parallel = (workers != nullptr && workers->thread_count() > 1);
-
-    for (int iter = 0; iter < num_iterations; iter++) {
-        if (use_parallel) {
-            for (int color = 0; color < 6; color++) {
-                uint32_t start = bonds.color_offsets[color];
-                uint32_t end = bonds.color_offsets[color + 1];
-                uint32_t color_count = end - start;
-                if (color_count == 0) continue;
-
-                SolveCtx ctx{&state, &bonds, inv_dt2, start};
-                workers->dispatch(solve_bonds_range, &ctx, color_count);
+    {
+        PROFILE_SCOPE("bond_solve");
+        bool use_parallel = (workers != nullptr && workers->thread_count() > 1);
+        for (int iter = 0; iter < num_iterations; iter++) {
+            if (use_parallel) {
+                for (int color = 0; color < 6; color++) {
+                    uint32_t start = bonds.color_offsets[color];
+                    uint32_t end = bonds.color_offsets[color + 1];
+                    uint32_t color_count = end - start;
+                    if (color_count == 0) continue;
+                    SolveCtx ctx{&state, &bonds, inv_dt2, start};
+                    workers->dispatch(solve_bonds_range, &ctx, color_count);
+                }
+            } else {
+                SolveCtx ctx{&state, &bonds, inv_dt2, 0};
+                solve_bonds_range(&ctx, 0, bonds.count);
             }
-        } else {
-            SolveCtx ctx{&state, &bonds, inv_dt2, 0};
-            solve_bonds_range(&ctx, 0, bonds.count);
         }
     }
 
-    // 4. Force recovery: f = |lambda| / dt^2 [N]
-    // Pre-computed inv_dt2 avoids recomputing dt*dt per bond
-    for (uint32_t b = 0; b < bonds.count; b++) {
-        bonds.force[b] = std::abs(bonds.lambda[b]) * inv_dt2;
-    }
+    // 4. Force recovery: solver-independent constitutive relation
+    recover_bond_forces(state, bonds, inv_dt2);
 
     // 5. VELOCITY UPDATE: v = (x - x_prev) / dt
-    float inv_dt = 1.0f / dt;
-    for (uint32_t i = 0; i < state.count; i++) {
-        if (state.inv_mass[i] <= 0.0f) continue;
-        state.vx[i] = (state.px[i] - state.prev_px[i]) * inv_dt;
-        state.vy[i] = (state.py[i] - state.prev_py[i]) * inv_dt;
-        state.vz[i] = (state.pz[i] - state.prev_pz[i]) * inv_dt;
+    {
+        PROFILE_SCOPE("velocity_update");
+        float inv_dt = 1.0f / dt;
+        if (ac_count > 0) {
+            for (uint32_t a = 0; a < ac_count; a++) {
+                uint32_t i = ac[a];
+                state.vx[i] = (state.px[i] - state.prev_px[i]) * inv_dt;
+                state.vy[i] = (state.py[i] - state.prev_py[i]) * inv_dt;
+                state.vz[i] = (state.pz[i] - state.prev_pz[i]) * inv_dt;
+            }
+        } else {
+            for (uint32_t i = 0; i < state.count; i++) {
+                if (state.inv_mass[i] <= 0.0f) continue;
+                state.vx[i] = (state.px[i] - state.prev_px[i]) * inv_dt;
+                state.vy[i] = (state.py[i] - state.prev_py[i]) * inv_dt;
+                state.vz[i] = (state.pz[i] - state.prev_pz[i]) * inv_dt;
+            }
+        }
     }
 }

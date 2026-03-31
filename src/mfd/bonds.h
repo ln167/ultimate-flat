@@ -19,8 +19,16 @@ struct BondSystem {
     uint32_t color_offsets[7] = {};       // Boundaries for 6 color groups. color_offsets[i]..color_offsets[i+1] is color i.
     uint32_t count = 0;
 
+    // Topology version: incremented on any structural change (rebuild, fracture, zone change).
+    // Warmstart checks this to invalidate cached lambdas when topology changes.
+    uint32_t topology_version = 0;
+
     void clear();
     void reserve(uint32_t n);
+
+    // Invalidate all lambdas (zero them) and bump topology version.
+    // Called by rebuild_bonds, activate_zone, expand_zone, and damage propagation.
+    void invalidate_lambdas();
 };
 
 // Forward declarations

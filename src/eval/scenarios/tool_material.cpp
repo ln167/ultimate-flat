@@ -205,7 +205,7 @@ static const ToolDef SCALED_SLEDGE = {
     ToolDef::DISC,   // contact_shape
     0.08f,           // contact_radius (~3 cells)
     0.0f,            // contact_width
-    25000.0f,        // force_magnitude (high enough to break 0.025m bonds)
+    15000.0f,        // force_magnitude (fractures visibly, fragments don't fly off-screen)
     {0, -1, 0},      // force_direction
     ToolDef::IMPULSE,
     0.0f, -1, 0.0f,
@@ -216,7 +216,7 @@ static void sledge_strike_tick(ScenarioContext& ctx, int frame) {
         // Activate physics zone around the impact point.
         // Radius 8 cells = 16x16x16 zone ≈ ~1200 bonds instead of 90K.
         ctx.sim->activate_zone(24, 32, 24, 8);
-        randomize_bond_yields(ctx.sim->bonds, 42, 0.25f);
+        randomize_bond_yields(ctx.sim->bonds, ctx.seed, 0.25f);
 
         Vec3 center = ctx.sim->grid.cell_center(24, 32, 24);
         // Slight angle (not perfectly vertical) so fragments scatter laterally
@@ -314,10 +314,10 @@ static void progressive_tick(ScenarioContext& ctx, int frame) {
     // Activate or expand physics zone around the impact
     if (!ctx.sim->zone) {
         ctx.sim->activate_zone(cx, hit_y, cz, 6);
-        randomize_bond_yields(ctx.sim->bonds, 123, 0.25f);
+        randomize_bond_yields(ctx.sim->bonds, ctx.seed, 0.25f);
     } else {
         ctx.sim->expand_zone(cx, hit_y, cz, 6);
-        randomize_bond_yields(ctx.sim->bonds, 123 + frame, 0.25f);
+        randomize_bond_yields(ctx.sim->bonds, ctx.seed + frame, 0.25f);
     }
 
     Vec3 target = ctx.sim->grid.cell_center(cx, hit_y, cz);
@@ -420,6 +420,104 @@ void register_tool_material_scenarios() {
         s.auto_gate   = progressive_gate;
         s.eval_prompt = "Watch each strike. Does damage build up visually? "
                          "Do later strikes break bigger pieces?";
+        register_scenario(s);
+    }
+
+    // ── 4. Large boulder: stress-tests solver convergence ──
+    // 48x48x48 stone boulder in 64^3 grid. This is where algorithmic improvements
+    // (Chebyshev, multigrid, ABD) actually matter — the constraint chain is long
+    // enough that baseline GS stalls on low-frequency modes.
+    {
+        static const char* boulder_tags[] = {"stone", "sledgehammer", "large", "convergence"};
+
+        auto boulder_setup = [](ScenarioContext& ctx) {
+            SimConfig cfg;
+            cfg.cell_size = 0.05f;   // 5cm cells (standard)
+            cfg.grid_dim = 64;       // 3.2m workspace
+            cfg.num_substeps = 10;
+            cfg.num_iterations = 4;
+            cfg.num_solver_threads = 0;
+            ctx.sim->init(cfg);
+
+            // Ground
+            for (int z = 0; z < 64; z++)
+                for (int x = 0; x < 64; x++)
+                    ctx.sim->grid.set(x, 0, z, {static_cast<uint8_t>(MAT_SOIL), 0,
+                                      static_cast<uint16_t>(CELL_ACTIVE | CELL_GROUND)});
+
+            // Large stone boulder: 40x40x40 block centered in grid
+            // That's 64,000 cells — a serious solver workload
+            for (int z = 12; z < 52; z++)
+                for (int y = 1; y < 41; y++)
+                    for (int x = 12; x < 52; x++)
+                        ctx.sim->grid.set(x, y, z, {static_cast<uint8_t>(MAT_STONE), 0, CELL_ACTIVE});
+        };
+
+        auto boulder_tick = [](ScenarioContext& ctx, int frame) {
+            if (frame == 5) {
+                // Activate large zone: radius 16 = 32^3 zone ≈ ~30K+ bonds
+                ctx.sim->activate_zone(32, 40, 32, 16);
+                randomize_bond_yields(ctx.sim->bonds, ctx.seed, 0.20f);
+
+                // Heavy sledgehammer strike from above
+                Vec3 center = ctx.sim->grid.cell_center(32, 40, 32);
+                apply_tool(*ctx.sim, SCALED_SLEDGE, center, norm(Vec3{0.1f, -1.0f, 0.05f}));
+            }
+            if (frame == 60) {
+                // Second strike — different angle, tests crack propagation from existing damage
+                if (ctx.sim->zone) {
+                    ctx.sim->expand_zone(28, 38, 28, 12);
+                    Vec3 center = ctx.sim->grid.cell_center(28, 38, 28);
+                    apply_tool(*ctx.sim, SCALED_SLEDGE, center, norm(Vec3{-0.2f, -0.8f, 0.15f}));
+                }
+            }
+        };
+
+        auto boulder_evaluate = [](ScenarioContext& ctx) {
+            int frags = static_cast<int>(ctx.sim->entities.size());
+            ctx.metrics.record("fragments", static_cast<float>(frags));
+            ctx.metrics.record("bonds_remaining", static_cast<float>(ctx.sim->bonds.count));
+            int broken = 0;
+            for (uint32_t b = 0; b < ctx.sim->bonds.count; b++)
+                if (ctx.sim->bonds.broken[b]) broken++;
+            ctx.metrics.record("bonds_broken", static_cast<float>(broken));
+            LOG_INFO("boulder_strike: {} fragments, {} bonds ({} broken)",
+                     frags, ctx.sim->bonds.count, broken);
+        };
+
+        auto boulder_gate = [](const ScenarioMetrics& m) -> GateResult {
+            GateResult g;
+            float frags = m.get("fragments", 0.0f);
+            if (frags < 2.0f) {
+                g.pass = false;
+                g.summary = "boulder should produce at least 2 fragments";
+                g.failed_checks.push_back("fragments >= 2");
+            } else {
+                g.summary = "boulder produced " + std::to_string(static_cast<int>(frags)) + " fragments";
+            }
+            return g;
+        };
+
+        ScenarioDef s{};
+        s.id          = "boulder_strike";
+        s.name        = "Large Boulder | Sledgehammer | Two Strikes";
+        s.category    = ScenarioCategory::TOOL_MATERIAL;
+        s.material    = "Stone (40x40x40, 0.05m cells, 64K cells)";
+        s.tool        = "Sledgehammer, two strikes at different angles";
+        s.environment = "On soil ground (64x64 grid, 3.2m workspace)";
+        s.test_question = "Does solver converge on a large grid? Do algorithmic improvements show?";
+        s.description = "Large boulder with two sledgehammer strikes. Tests solver convergence "
+                         "across long constraint chains. This is where Chebyshev/multigrid matter.";
+        s.tags        = std::span<const char* const>(boulder_tags);
+        s.ci_smoke    = false; // too slow for CI
+        s.frames      = 120;
+        s.capture_frame  = 80;
+        s.capture_reason = "post_second_strike";
+        s.setup       = boulder_setup;
+        s.tick        = boulder_tick;
+        s.evaluate    = boulder_evaluate;
+        s.auto_gate   = boulder_gate;
+        s.eval_prompt = "Does the boulder break realistically? Do fragments feel heavy?";
         register_scenario(s);
     }
 }

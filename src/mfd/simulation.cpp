@@ -302,6 +302,7 @@ void Simulation::step(float dt) {
         // neighboring bonds. No topology rebuild needed here — that
         // happens once after the cascade in the connectivity scan.
         // ---------------------------------------------------------------
+        bonds.invalidate_lambdas(); // Force cold-start for warmstart-style solvers
         for (int sub = 0; sub < CASCADE_SUBSTEPS; sub++) {
             if (solver_dispatch)
                 solver_dispatch(solver_state, bonds, substep_dt,

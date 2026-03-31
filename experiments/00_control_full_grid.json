@@ -1,0 +1,17 @@
+{
+  "experiment_id": "control_full_grid",
+  "parent": null,
+  "description": "Current solver as-is. Reference point for all comparisons.",
+  "hypothesis": "Baseline. No change expected.",
+  "expected_direction": "None — this IS the baseline",
+  "domain_mode": "full_grid",
+  "bond_mode": "edge_list",
+  "solver_mode": "gs6",
+  "simd_mode": "scalar",
+  "connectivity_mode": "vec_of_vecs",
+  "substeps": 10,
+  "iterations": 4,
+  "benchmark_suite": "short",
+  "status": "measured",
+  "baseline_json": "test_results/bench_baselines/baseline_2026-03-27.json"
+}

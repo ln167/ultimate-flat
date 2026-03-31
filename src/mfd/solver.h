@@ -8,7 +8,7 @@ struct BondSystem;
 struct InteractionZone;
 class VoxelGrid;
 
-// SoA solver state for active cells — one entry per grid cell, indexed by linear grid index.
+// SoA solver state for active cells -- one entry per grid cell, indexed by linear grid index.
 // SoA layout for cache-friendly iteration and SIMD.
 struct SolverState {
     std::vector<float> px, py, pz;             // current positions
@@ -16,6 +16,11 @@ struct SolverState {
     std::vector<float> vx, vy, vz;             // velocities
     std::vector<float> inv_mass;               // 1/(density * cell_volume), 0 for static
     uint32_t count = 0;
+
+    // Active cell index: only cells with inv_mass > 0.
+    // Predict and velocity loops iterate this instead of scanning all cells.
+    std::vector<uint32_t> active_cells;
+    uint32_t active_count = 0;
 
     void init(uint32_t n);
 
@@ -40,3 +45,10 @@ struct SolverWorkers; // forward declare
 void solver_substep(SolverState& state, BondSystem& bonds, float dt,
                     int num_iterations = 4, SolverWorkers* workers = nullptr,
                     bool use_simd = false);
+
+// Solver-independent force recovery from solved positions.
+// Uses the XPBD constitutive relation: lambda = -C / alpha_tilde
+// This gives the total Lagrange multiplier, not a per-iteration artifact.
+// All solvers MUST call this after their position solve.
+// Reference: Macklin 2016 XPBD, Eq. 7 (total multiplier formulation)
+void recover_bond_forces(SolverState& state, BondSystem& bonds, float inv_dt2);

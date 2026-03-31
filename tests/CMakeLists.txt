@@ -27,13 +27,71 @@ target_link_libraries(mfd_tests PRIVATE
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)
 doctest_discover_tests(mfd_tests)
 
-# ---- Performance benchmarks (timing, separate target) ----
-add_executable(mfd_benchmarks
+# ---- Variant framework tests ----
+add_executable(variant_tests
     test_main.cpp
-    test_performance.cpp
+    test_variant.cpp
+    test_experiment.cpp
 )
-target_link_libraries(mfd_benchmarks PRIVATE
+target_link_libraries(variant_tests PRIVATE
+    variant
+    eval
     mfd
     engine_core
     doctest::doctest
+)
+
+# ---- Variant benchmarks (Google Benchmark, all solver variants) ----
+add_executable(variant_bench
+    variant_bench.cpp
+)
+target_link_libraries(variant_bench PRIVATE
+    variant
+    eval
+    mfd
+    benchmark::benchmark
+    engine_core
+)
+
+# ---- Solver micro-benchmarks (Google Benchmark, iterative optimization) ----
+# See: docs/solver-benchmark-methodology.md
+add_executable(solver_bench
+    solver_bench.cpp
+)
+target_link_libraries(solver_bench PRIVATE
+    mfd
+    benchmark::benchmark
+    engine_core
+)
+# Assembly listings + vectorization report for solver analysis
+if(MSVC)
+    target_compile_options(solver_bench PRIVATE
+        $<$<CONFIG:Release>:/FAs /Qvec-report:2>
+    )
+    target_compile_options(mfd PRIVATE
+        $<$<CONFIG:Release>:/FAs /Qvec-report:2>
+    )
+endif()
+
+# ---- Solver comparison benchmark (fair, fixed-workload) ----
+# See: docs/superpowers/specs/2026-03-30-solver-comparison-framework-design.md
+add_executable(solver_compare
+    solver_compare.cpp
+)
+target_link_libraries(solver_compare PRIVATE
+    variant
+    eval
+    mfd
+    benchmark::benchmark
+    engine_core
+)
+
+# ---- Solver correctness gate (converged physics agreement) ----
+# See: docs/superpowers/specs/2026-03-30-solver-comparison-framework-design.md
+add_executable(solver_correctness
+    test_main.cpp
+    solver_correctness.cpp
+)
+target_link_libraries(solver_correctness PRIVATE
+    variant eval mfd engine_core doctest::doctest
 )

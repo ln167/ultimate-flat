@@ -32,6 +32,11 @@ struct RunConfig {
     const char* scenario_id = nullptr;
     const char* category_name = nullptr;
     int frame_override = 0;  // 0 = use scenario default, >0 = override frame count
+    // Variant testing modes (docs/one-frame.md Section 12)
+    const char* variant_name = nullptr;  // --variant=X: single variant, interactive
+    bool compare_mode = false;           // --compare: multi-variant automated comparison
+    const char* replay_dir = nullptr;    // --replay <dir>: open replay grid viewer
+    bool blind = false;                  // --blind: randomize panel order in replay
 };
 
 static RunConfig parse_args(int argc, char** argv) {
@@ -46,6 +51,16 @@ static RunConfig parse_args(int argc, char** argv) {
             cfg.category_name = argv[++i];
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
             cfg.frame_override = std::atoi(argv[++i]);
+        else if (std::strncmp(argv[i], "--variant=", 10) == 0)
+            cfg.variant_name = argv[i] + 10;
+        else if (std::strcmp(argv[i], "--variant") == 0 && i + 1 < argc)
+            cfg.variant_name = argv[++i];
+        else if (std::strcmp(argv[i], "--compare") == 0)
+            cfg.compare_mode = true;
+        else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc)
+            cfg.replay_dir = argv[++i];
+        else if (std::strcmp(argv[i], "--blind") == 0)
+            cfg.blind = true;
     }
     return cfg;
 }
@@ -934,6 +949,411 @@ static int run_visual(const RunConfig& cfg) {
 }
 
 // ══════════════════════════════════════════════════════════════
+// VARIANT COMPARE MODE (--compare)
+// ══════════════════════════════════════════════════════════════
+
+#include "variant/variant.h"
+#include "variant/variant_runner.h"
+#include "variant/variant_compare.h"
+#include "variant/viewer/replay_grid.h"
+#include "variant/domains/solver_variants.h"
+
+static int run_compare(const RunConfig& cfg) {
+    register_solver_variants();
+
+    auto scenarios = select_scenarios(cfg);
+    if (scenarios.empty()) {
+        // Default: use sledge_strike
+        const ScenarioDef* sledge = find_scenario("sledge_strike");
+        if (sledge) scenarios.push_back(sledge);
+    }
+
+    int variant_count = get_variant_count();
+    const VariantDef* variants = get_variants();
+
+    LOG_INFO("variant compare: {} variants x {} scenarios", variant_count, scenarios.size());
+
+    std::vector<RunRecord> all_records;
+
+    // If a specific variant was requested via --variant, only run that one
+    for (int v = 0; v < variant_count; v++) {
+        if (cfg.variant_name && std::strcmp(variants[v].name, cfg.variant_name) != 0)
+            continue;
+
+        for (const ScenarioDef* def : scenarios) {
+            VariantScenario vs;
+            vs.name = def->id;
+            vs.source = def;
+            vs.seed = def->seed;
+            vs.frames = (cfg.frame_override > 0) ? cfg.frame_override : def->frames;
+
+            VariantRunConfig run_cfg;
+            run_cfg.capture_frames = true;
+            run_cfg.capture_dir = "captures";
+            RunRecord rec = run_variant(variants[v], vs, run_cfg);
+            all_records.push_back(std::move(rec));
+        }
+    }
+
+    // Apply baseline-relative gates (mandatory in compare mode)
+    // Production variants exceeding thresholds auto-fail as DRIFT.
+    apply_baseline_gates(all_records);
+
+    // Print comparison table
+    print_comparison_table(all_records);
+
+    // Write individual run records (timestamped to avoid overwriting)
+    for (const auto& rec : all_records) {
+        std::string path = "test_results/variant_records/" +
+                           rec.variant + "_" + rec.scenario + "_" + rec.timestamp + ".json";
+        // Replace colons in timestamp for filesystem safety
+        for (char& c : path) { if (c == ':') c = '-'; }
+        if (!write_run_record_json(rec, path.c_str())) {
+            LOG_WARN("failed to write run record: {}", path);
+        }
+    }
+
+    return 0;
+}
+
+// ══════════════════════════════════════════════════════════════
+// REPLAY VIEWER MODE (--replay <dir> [--blind])
+// TODO: Needs proper design as a separate module using GPURenderer
+//       with mesh extraction (not inline cube rendering).
+//       See: memory/project_replay_viewer_status.md
+// ══════════════════════════════════════════════════════════════
+
+static int run_replay_stub(const RunConfig& cfg) {
+    LOG_INFO("--replay: not yet implemented");
+    LOG_INFO("The replay viewer needs a proper design as a separate module using");
+    LOG_INFO("GPURenderer with mesh extraction (greedy meshing + entity fragments).");
+    LOG_INFO("Use --compare for CLI variant comparison with metrics table.");
+    LOG_INFO("");
+    LOG_INFO("Captures exist in: {}", cfg.replay_dir);
+
+    // Load and report what's available
+    ReplayGrid grid;
+    if (!grid.load_from_directory(cfg.replay_dir)) {
+        LOG_ERROR("replay: failed to load captures from '{}'", cfg.replay_dir);
+        return 1;
+    }
+
+    LOG_INFO("replay: {} captures loaded:", grid.panels.size());
+    for (const auto& p : grid.panels) {
+        int frame_count = static_cast<int>(p.capture.frames.size());
+        LOG_INFO("  {} ({} frames)", p.capture.variant_name, frame_count);
+    }
+    LOG_INFO("");
+    LOG_INFO("To compare variants, use: mfd_eval --compare --scenario sledge_strike");
+    return 0;
+
+    // === DISABLED: broken inline replay viewer ===
+    // The code below rendered voxels as individual cubes which is wrong.
+    // Proper implementation needs mesh extraction per frame.
+    // See: memory/project_replay_viewer_status.md
+    (void)cfg; // suppress unused warning
+    if (false) {
+
+    // SDL + GPU init
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        LOG_ERROR("SDL_Init failed: {}", SDL_GetError());
+        return 1;
+    }
+
+    SDL_Window* window = SDL_CreateWindow("MFD Replay Grid",
+                                          1400, 900, SDL_WINDOW_RESIZABLE);
+    if (!window) {
+        LOG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
+        return 1;
+    }
+
+    GPURenderer renderer;
+    if (!gpu_init(renderer, window)) {
+        LOG_ERROR("GPU renderer init failed");
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    // ImGui init
+    ImGui::CreateContext();
+    ImGui_ImplSDL3_InitForOther(window);
+    ImGuiGPU_Init(renderer.device, window);
+
+    // Layout
+    int panel_count = static_cast<int>(grid.panels.size());
+    int cols = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(panel_count))));
+    if (cols < 1) cols = 1;
+    int rows_count = (panel_count + cols - 1) / cols;
+    float cell_size = 0.025f; // sledge_strike uses 0.025m cells
+    float spacing = 2.0f;    // world-space gap between panels
+
+    // Shared camera centered on the grid of panels
+    OrbitCamera camera;
+    camera.target = {cols * spacing * 0.5f, 0.5f, rows_count * spacing * 0.5f};
+    camera.dist = static_cast<float>(std::max(cols, rows_count)) * spacing * 1.0f;
+    camera.pitch = 0.5f;
+
+    // Sort panels by display order (for blind mode)
+    std::vector<size_t> display_order(grid.panels.size());
+    for (size_t i = 0; i < grid.panels.size(); i++) display_order[i] = i;
+    std::sort(display_order.begin(), display_order.end(),
+              [&](size_t a, size_t b) {
+                  return grid.panels[a].display_order < grid.panels[b].display_order;
+              });
+
+    // Per-panel instance data: start offset + count in the shared buffer
+    struct PanelDraw {
+        uint32_t first_instance;
+        uint32_t instance_count;
+    };
+
+    // Main loop
+    bool running = true;
+    Uint64 last_time = SDL_GetTicks();
+    bool mouse_dragging = false;
+
+    while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT) running = false;
+            if (event.type == SDL_EVENT_KEY_DOWN) {
+                if (event.key.key == SDLK_ESCAPE) running = false;
+                if (event.key.key == SDLK_SPACE) grid.playing = !grid.playing;
+                if (event.key.key == SDLK_LEFT) grid.set_frame(grid.current_frame - 1);
+                if (event.key.key == SDLK_RIGHT) grid.set_frame(grid.current_frame + 1);
+                if (event.key.key == SDLK_HOME) grid.set_frame(0);
+                if (event.key.key == SDLK_END) grid.set_frame(grid.max_frames - 1);
+            }
+            if (!ImGui::GetIO().WantCaptureMouse) {
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
+                    mouse_dragging = true;
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT)
+                    mouse_dragging = false;
+                if (event.type == SDL_EVENT_MOUSE_MOTION && mouse_dragging)
+                    camera.rotate(event.motion.xrel * 0.005f, -event.motion.yrel * 0.005f);
+                if (event.type == SDL_EVENT_MOUSE_WHEEL)
+                    camera.zoom(-event.wheel.y * 0.5f);
+            }
+        }
+
+        Uint64 now = SDL_GetTicks();
+        float dt = static_cast<float>(now - last_time) / 1000.0f;
+        last_time = now;
+        grid.advance(dt);
+
+        // Build combined surface mesh for all panels (offset in world space)
+        // + entity instances per panel for flying debris
+        SimpleMesh combined_mesh;
+        combined_mesh.clear();
+        std::vector<VoxelInstance> all_instances;
+        std::vector<PanelDraw> panel_draws(panel_count);
+        all_instances.reserve(panel_count * 500);
+
+        for (size_t di = 0; di < display_order.size(); di++) {
+            size_t idx = display_order[di];
+            auto& panel = grid.panels[idx];
+            int col = static_cast<int>(di) % cols;
+            int row = static_cast<int>(di) / cols;
+            float offset_x = col * spacing;
+            float offset_z = row * spacing;
+
+            uint32_t inst_start = static_cast<uint32_t>(all_instances.size());
+
+            int f = grid.current_frame;
+            if (f >= 0 && f < static_cast<int>(panel.capture.frames.size())) {
+                float cs = panel.capture.cell_size > 0.0f ? panel.capture.cell_size : cell_size;
+                int gdim = panel.capture.grid_dim > 0 ? panel.capture.grid_dim : 48;
+
+                // Extract surface mesh for this panel's grid state
+                SimpleMesh panel_mesh;
+                build_frame_mesh(panel.capture.frames[f], gdim, cs, panel_mesh);
+
+                // Merge into combined mesh with world-space offset
+                uint32_t vert_offset = combined_mesh.vertex_count;
+                for (uint32_t v = 0; v < panel_mesh.vertex_count; v++) {
+                    combined_mesh.positions.push_back(panel_mesh.positions[v*3 + 0] + offset_x);
+                    combined_mesh.positions.push_back(panel_mesh.positions[v*3 + 1]);
+                    combined_mesh.positions.push_back(panel_mesh.positions[v*3 + 2] + offset_z);
+                    combined_mesh.normals.push_back(panel_mesh.normals[v*3 + 0]);
+                    combined_mesh.normals.push_back(panel_mesh.normals[v*3 + 1]);
+                    combined_mesh.normals.push_back(panel_mesh.normals[v*3 + 2]);
+                    combined_mesh.colors.push_back(panel_mesh.colors[v*3 + 0]);
+                    combined_mesh.colors.push_back(panel_mesh.colors[v*3 + 1]);
+                    combined_mesh.colors.push_back(panel_mesh.colors[v*3 + 2]);
+                    combined_mesh.ao.push_back(panel_mesh.ao[v]);
+                }
+                combined_mesh.vertex_count += panel_mesh.vertex_count;
+                for (uint32_t idx_val : panel_mesh.indices) {
+                    combined_mesh.indices.push_back(idx_val + vert_offset);
+                }
+                combined_mesh.index_count += panel_mesh.index_count;
+
+                // Build entity instances with offset
+                std::vector<VoxelInstance> ent_instances;
+                build_entity_instances(panel.capture.frames[f], cs, ent_instances);
+                for (auto& inst : ent_instances) {
+                    inst.px += offset_x;
+                    inst.pz += offset_z;
+                    all_instances.push_back(inst);
+                }
+            }
+
+            panel_draws[di].first_instance = inst_start;
+            panel_draws[di].instance_count = static_cast<uint32_t>(all_instances.size()) - inst_start;
+        }
+
+        // ImGui frame
+        ImGuiGPU_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        // Transport controls as a compact top bar
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(-1, 0));
+        ImGui::Begin("##transport", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoMove);
+        if (ImGui::Button(grid.playing ? "Pause" : "Play")) grid.playing = !grid.playing;
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) { grid.current_frame = 0; grid.playing = false; }
+        ImGui::SameLine();
+        ImGui::Text("Frame %d/%d", grid.current_frame, grid.max_frames - 1);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(300);
+        int scrub = grid.current_frame;
+        if (ImGui::SliderInt("##scrub", &scrub, 0, grid.max_frames > 0 ? grid.max_frames - 1 : 0))
+            grid.set_frame(scrub);
+        ImGui::SameLine();
+        if (ImGui::Button(grid.blind_mode ? "Reveal" : "Blind")) {
+            if (grid.blind_mode && !grid.revealed) grid.reveal();
+            else if (!grid.blind_mode) grid.enable_blind_mode();
+        }
+        ImGui::End();
+
+        // Per-panel labels + verdict buttons at the bottom of each viewport
+        int win_w, win_h;
+        SDL_GetWindowSizeInPixels(window, &win_w, &win_h);
+        float vp_w = static_cast<float>(win_w) / cols;
+        float vp_h = static_cast<float>(win_h) / rows_count;
+
+        for (size_t di = 0; di < display_order.size(); di++) {
+            size_t idx = display_order[di];
+            auto& panel = grid.panels[idx];
+            int col = static_cast<int>(di) % cols;
+            int row = static_cast<int>(di) / cols;
+
+            const char* label = (panel.name_hidden && !grid.revealed)
+                ? "???" : panel.capture.variant_name.c_str();
+
+            // Label at top-left of viewport
+            float lx = col * vp_w + 4;
+            float ly = row * vp_h + 28; // below transport bar
+            ImGui::SetNextWindowPos(ImVec2(lx, ly));
+            ImGui::SetNextWindowBgAlpha(0.5f);
+            char id[32]; std::snprintf(id, sizeof(id), "##lbl%zu", di);
+            ImGui::Begin(id, nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoFocusOnAppearing);
+            ImGui::TextColored({1, 1, 1, 1}, "%s", label);
+
+            // Verdict buttons inline
+            ImGui::SameLine(0, 16);
+            bool g = panel.verdict == HumanEval::GOOD;
+            bool w = panel.verdict == HumanEval::WRONG;
+            bool s = panel.verdict == HumanEval::SKIP;
+            if (g) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.1f,0.7f,0.1f,1));
+            if (ImGui::SmallButton("GOOD")) panel.verdict = HumanEval::GOOD;
+            if (g) ImGui::PopStyleColor();
+            ImGui::SameLine();
+            if (w) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f,0.1f,0.1f,1));
+            if (ImGui::SmallButton("WRONG")) panel.verdict = HumanEval::WRONG;
+            if (w) ImGui::PopStyleColor();
+            ImGui::SameLine();
+            if (s) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.4f,0.4f,0.4f,1));
+            if (ImGui::SmallButton("SKIP")) panel.verdict = HumanEval::SKIP;
+            if (s) ImGui::PopStyleColor();
+
+            // Frame info
+            int f = grid.current_frame;
+            if (f >= 0 && f < static_cast<int>(panel.capture.frames.size())) {
+                const auto& cf = panel.capture.frames[f];
+                ImGui::SameLine(0, 16);
+                ImGui::TextColored({0.6f,0.6f,0.6f,1}, "%zu entities",
+                                   cf.entities.size());
+            }
+            ImGui::End();
+        }
+
+        ImGui::Render();
+
+        // GPU render: combined mesh (rock surfaces) + instances (debris)
+        GPUFrame frame = gpu_acquire_frame(renderer);
+        if (frame.cmd) {
+            // Upload combined surface mesh
+            if (combined_mesh.index_count > 0) {
+                gpu_upload_grid_mesh(renderer, combined_mesh);
+            }
+
+            // Upload entity instances
+            uint32_t total_inst = static_cast<uint32_t>(all_instances.size());
+            if (total_inst > 0) {
+                gpu_upload_frame_data(renderer, frame, all_instances.data(), total_inst);
+            }
+
+            // 3D render pass
+            gpu_resize(renderer, win_w, win_h);
+            float aspect = (win_h > 0) ? static_cast<float>(win_w) / static_cast<float>(win_h) : 1.0f;
+
+            SceneUniforms uniforms;
+            uniforms.view_projection = camera.view_projection(aspect);
+            uniforms.light_dir[0] = 0.3f;
+            uniforms.light_dir[1] = 0.8f;
+            uniforms.light_dir[2] = 0.5f;
+            uniforms._pad = 0.0f;
+
+            gpu_begin_3d_pass(renderer, frame, true);
+            // Draw rock surface mesh (greedy-meshed, with AO + normals)
+            if (combined_mesh.index_count > 0) {
+                gpu_draw_static_mesh(renderer, frame, uniforms);
+            }
+            // Draw flying debris (instanced cubes — only for fragments in motion)
+            if (total_inst > 0) {
+                gpu_draw_instances(renderer, frame, uniforms, total_inst);
+            }
+            gpu_end_3d_pass(renderer, frame);
+
+            ImGuiGPU_RenderDrawData(ImGui::GetDrawData(), frame.cmd, frame.swapchain_tex);
+            gpu_submit_frame(renderer, frame);
+        }
+    }
+
+    // Cleanup
+    ImGuiGPU_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    gpu_shutdown(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+
+    // Print final verdicts
+    LOG_INFO("replay session complete:");
+    for (const auto& p : grid.panels) {
+        const char* verdict_str =
+            p.verdict == HumanEval::GOOD ? "GOOD" :
+            p.verdict == HumanEval::WRONG ? "WRONG" :
+            p.verdict == HumanEval::SKIP ? "SKIP" : "UNREVIEWED";
+        LOG_INFO("  {}: {}", p.capture.variant_name, verdict_str);
+    }
+
+    return 0;
+    } // end if(false) — disabled replay viewer
+    return 0;
+}
+
+// ══════════════════════════════════════════════════════════════
 // ENTRY POINT
 // ══════════════════════════════════════════════════════════════
 
@@ -941,6 +1361,8 @@ int main(int argc, char** argv) {
     register_all_scenarios();
     RunConfig cfg = parse_args(argc, argv);
 
+    if (cfg.replay_dir) return run_replay_stub(cfg);
+    if (cfg.compare_mode) return run_compare(cfg);
     if (cfg.headless) return run_headless(cfg);
     return run_visual(cfg);
 }

@@ -72,7 +72,10 @@ add_library(variant STATIC
     src/variant/domains/solver_hybrid.cpp
     src/variant/domains/solver_chebyshev.cpp
     src/variant/domains/solver_abd.cpp
+    src/variant/domains/solver_pcg_jacobi.cpp
+    src/variant/domains/solver_pcg_amg.cpp
     src/variant/domains/solver_pcg_geomg.cpp
+    src/variant/domains/solver_mgpbd.cpp
     src/variant/domains/solver_csr.cpp
     src/variant/domains/solver_metrics.cpp
     src/variant/viewer/replay_grid.cpp

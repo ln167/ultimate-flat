@@ -131,7 +131,7 @@ static float find_break_force_damage(uint8_t surface_damage) {
                          z == oz || z == oz + cells_per_side - 1)) {
                         dmg = surface_damage;
                     }
-                    trial.grid.set(x, y, z, {MAT_STONE, dmg, CELL_ACTIVE});
+                    trial.grid.set(x, y, z, {MAT_WOOD, dmg, CELL_ACTIVE});
                     // Sync float damage array so simulation step uses pre-set damage
                     uint32_t idx = static_cast<uint32_t>(trial.grid.index(x, y, z));
                     if (idx < trial.cell_damage.size())
@@ -185,7 +185,7 @@ static float find_break_force_damage(uint8_t surface_damage) {
                          z == oz || z == oz + cells_per_side - 1)) {
                         dmg = surface_damage;
                     }
-                    trial.grid.set(x, y, z, {MAT_STONE, dmg, CELL_ACTIVE});
+                    trial.grid.set(x, y, z, {MAT_WOOD, dmg, CELL_ACTIVE});
                     uint32_t idx = static_cast<uint32_t>(trial.grid.index(x, y, z));
                     if (idx < trial.cell_damage.size())
                         trial.cell_damage[idx] = static_cast<float>(dmg);
@@ -218,6 +218,10 @@ static float find_break_force_damage(uint8_t surface_damage) {
 }
 
 TEST_CASE("cracked block breaks easier than fresh block") {
+    // Use WOOD for this test — wood has DIRECTIONAL yield mode with damage accumulation.
+    // Stone is BRITTLE (binary break, no damage ramp), so pre-set damage doesn't
+    // weaken stone bonds during simulation. This is physically correct:
+    // rock doesn't have "weakened but not broken" states.
     float fresh_force = find_break_force_damage(0);     // no damage
     float damaged_force = find_break_force_damage(100);  // surface damage = 100/255 ~ 39%
 

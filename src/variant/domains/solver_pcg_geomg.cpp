@@ -600,18 +600,8 @@ void solver_pcg_geomg_substep(SolverState& state, BondSystem& bonds,
         }
     }
 
-    // ── 6. FORCE RECOVERY ──
-    // lambda from PCG → force, identical to GS XPBD
-    for (uint32_t b = 0; b < bonds.count; b++) {
-        if (bonds.broken[b]) { bonds.force[b] = 0; bonds.lambda[b] = 0; continue; }
-        int ci = s_lam.bond_compact[b];
-        if (ci >= 0) {
-            bonds.lambda[b] = s_lam.sol[ci];
-            bonds.force[b] = std::abs(s_lam.sol[ci]) * inv_dt2;
-        } else {
-            bonds.lambda[b] = 0; bonds.force[b] = 0;
-        }
-    }
+    // ── 6. FORCE RECOVERY: solver-independent constitutive relation ──
+    recover_bond_forces(state, bonds, inv_dt2);
 
 velocity_update:
     // ── 7. VELOCITY UPDATE ──

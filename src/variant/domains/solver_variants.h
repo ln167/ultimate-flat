@@ -73,3 +73,24 @@ void solver_chebyshev_substep(SolverState& state, BondSystem& bonds,
 void solver_pcg_geomg_substep(SolverState& state, BondSystem& bonds,
                                 float dt, int num_iterations,
                                 SolverWorkers* workers, bool use_simd);
+
+// ── PCG + Jacobi Preconditioner (textbook, lambda-space) ──
+// Same lambda-space system as pcg_geomg but with diagonal preconditioning only.
+// No multigrid. Validates that PCG itself helps over GS.
+void solver_pcg_jacobi_substep(SolverState& state, BondSystem& bonds,
+                                float dt, int num_iterations,
+                                SolverWorkers* workers, bool use_simd);
+
+// ── PCG + Algebraic Multigrid (lambda-space, our formulation + AMG) ──
+// Same lambda-space system as pcg_jacobi/pcg_geomg but with strength-of-connection
+// AMG preconditioner. Isolates algebraic vs geometric coarsening.
+void solver_pcg_amg_substep(SolverState& state, BondSystem& bonds,
+                              float dt, int num_iterations,
+                              SolverWorkers* workers, bool use_simd);
+
+// ── MGPBD: Projective Dynamics + AMG (Li et al. 2025) ──
+// Position-space PD local-global split with AMG-preconditioned PCG global solve.
+// The actual paper algorithm, not our lambda-space formulation.
+void solver_mgpbd_substep(SolverState& state, BondSystem& bonds,
+                            float dt, int num_iterations,
+                            SolverWorkers* workers, bool use_simd);

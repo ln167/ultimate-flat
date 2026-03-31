@@ -1,0 +1,16 @@
+{
+  "experiment_id": "active_index_only",
+  "parent": "control_full_grid",
+  "description": "Add active_cells[] to SolverState. Predict/velocity iterate active cells only. No bond layout change.",
+  "hypothesis": "Near-flat zone substep times (837-983us across 1.3K-51K bonds) suggest non-bond overhead dominates. If that overhead is the full-grid cell scan, active indexing should make substep time proportional to bond count.",
+  "expected_direction": "BM_SolverSubstep_Zone times decrease and become more proportional to bond count",
+  "domain_mode": "active_index",
+  "bond_mode": "edge_list",
+  "solver_mode": "gs6",
+  "simd_mode": "scalar",
+  "connectivity_mode": "vec_of_vecs",
+  "substeps": 10,
+  "iterations": 4,
+  "benchmark_suite": "short",
+  "status": "pending"
+}
