@@ -31,6 +31,10 @@ struct SimConfig {
     bool use_simd = false;    // use SSE4 SIMD inner loop
     float cell_size = 0.05f;
     int grid_dim = 64;
+
+    // G0 override for calibration sweeps. When > 0, replaces material fracture_energy
+    // in the BRITTLE fracture check (simulation.cpp). 0 = use material table defaults.
+    float g0_override = 0.0f;
 };
 
 struct Simulation {

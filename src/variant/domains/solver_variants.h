@@ -61,6 +61,23 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
                          float dt, int num_iterations,
                          SolverWorkers* workers, bool use_simd);
 
+// ABD state management — for testing. Clears all file-static caches.
+void abd_reset_state();
+
+// ABD test mode — disable fallback and/or velocity seeding so tests
+// actually exercise the ABD solver instead of baseline through fallback.
+void abd_set_test_mode(bool disable_fallback, bool disable_velocity_seeding);
+
+// ABD diagnostics — query internal state for tests/debugging.
+struct ABDDiagnostics {
+    uint32_t body_count = 0;
+    uint32_t band_cell_count = 0;
+    uint32_t total_abd_cells = 0;
+    bool fallback_active = false;
+    uint32_t pending_dissolve_count = 0;
+};
+ABDDiagnostics get_abd_diagnostics();
+
 // ── Chebyshev Semi-Iterative Acceleration (Wang 2015) ──
 // Accelerates convergence of any iterative solver by extrapolating the
 // iteration trajectory. Applied on top of baseline GS.

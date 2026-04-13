@@ -31,6 +31,20 @@ At typical RTS camera (viewing 100m x 100m on 1920x1080):
 - Smooth SDF meshing (blocky is fine at this scale with good AO)
 - Global illumination / path tracing (invisible at zoom)
 
+## Exterior vs Interior Surfaces (Fracture Visual Fidelity)
+
+Real rocks have two completely different surface appearances:
+
+**Exterior (weathered):** Dark patina, smooth, rounded edges, color variation from millennia of erosion/UV/weather. Water-adjacent surfaces are extra smooth and polished. This is the "that's a rock" look.
+
+**Interior (fresh fracture):** Light, crystalline, rough grain, sharp edges. The raw material color — gray for granite, tan for sandstone, layered for shale. Visually plain compared to exterior.
+
+**Why this matters for the game:** When dynamite splits a boulder into 10 pieces, the OUTSIDE faces of each piece must keep their original weathered texture exactly as they looked before the explosion. The NEW faces (where the rock split) show the plain interior. This contrast is what makes fracture visually satisfying and realistic.
+
+**Implementation:** Triplanar projection with two texture sets, blended per-face by an `exposure` vertex attribute (0 = fresh interior, 1 = weathered exterior). The mesher tags faces during extraction based on whether the adjacent air cell existed before fracture. No UVs needed — triplanar works on any geometry including fresh fracture faces.
+
+**Material-specific interiors:** Stone = light gray crystalline, shale = flat dark with striations, sandstone = tan granular, copper ore = greenish with metallic flecks. All share a "plain" baseline tinted by material_id.
+
 ## Instanced Rendering Performance
 
 | Approach | Instance Count @ 60fps | Draw Calls |

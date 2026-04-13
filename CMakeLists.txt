@@ -136,6 +136,16 @@ target_include_directories(gpu_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(gpu_render PUBLIC mfd SDL3::SDL3)
 
 # ============================================================================
+# Deferred Renderer Library
+# ============================================================================
+
+add_library(deferred_render STATIC
+    src/render/deferred_renderer.cpp
+)
+target_include_directories(deferred_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(deferred_render PUBLIC mfd SDL3::SDL3)
+
+# ============================================================================
 # Shader Compilation (HLSL → SPIR-V via DXC)
 # ============================================================================
 
@@ -149,15 +159,32 @@ if(DXC_EXECUTABLE)
     set(SHADER_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
     file(MAKE_DIRECTORY ${SHADER_OUT_DIR})
 
+    # Shader include library files (noise primitives, material functions)
+    # These are dependencies for shaders that #include them.
+    set(SHADER_INCLUDES
+        ${SHADER_SRC_DIR}/noise/noise3d.hlsl
+        ${SHADER_SRC_DIR}/noise/fbm.hlsl
+        ${SHADER_SRC_DIR}/noise/voronoi.hlsl
+        ${SHADER_SRC_DIR}/noise/domain_warp.hlsl
+        ${SHADER_SRC_DIR}/materials/rock_material.hlsl
+    )
+    # Minimal noise includes for PBR G-buffer shader (triplanar + tiling breakup only)
+    set(SHADER_NOISE_INCLUDES
+        ${SHADER_SRC_DIR}/noise/noise3d.hlsl
+        ${SHADER_SRC_DIR}/noise/fbm.hlsl
+    )
+
     set(COMPILED_SHADERS "")
+    # compile_hlsl: compile HLSL to SPIR-V. EXTRA_DEPS is a list of additional file dependencies.
     macro(compile_hlsl SOURCE PROFILE)
         get_filename_component(NAME ${SOURCE} NAME)
         string(REGEX REPLACE "\\.hlsl$" ".spv" SPV_NAME ${NAME})
         add_custom_command(
             OUTPUT ${SHADER_OUT_DIR}/${SPV_NAME}
             COMMAND ${DXC_EXECUTABLE} -spirv -T ${PROFILE} -E main
+                    -I ${SHADER_SRC_DIR}
                     ${SOURCE} -Fo ${SHADER_OUT_DIR}/${SPV_NAME}
-            DEPENDS ${SOURCE}
+            DEPENDS ${SOURCE} ${ARGN}
             COMMENT "Compiling ${NAME} -> ${SPV_NAME}"
         )
         list(APPEND COMPILED_SHADERS ${SHADER_OUT_DIR}/${SPV_NAME})
@@ -171,6 +198,14 @@ if(DXC_EXECUTABLE)
     compile_hlsl(${SHADER_SRC_DIR}/imgui.frag.hlsl ps_6_0)
     compile_hlsl(${SHADER_SRC_DIR}/debug_lines.vert.hlsl vs_6_0)
     compile_hlsl(${SHADER_SRC_DIR}/debug_lines.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/deferred_gbuffer.vert.hlsl vs_6_0)
+    # G-buffer fragment shader depends on noise library (FBM for tiling breakup)
+    compile_hlsl(${SHADER_SRC_DIR}/deferred_gbuffer.frag.hlsl ps_6_0 ${SHADER_NOISE_INCLUDES})
+    compile_hlsl(${SHADER_SRC_DIR}/deferred_lighting.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/deferred_lighting.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/shadow_depth.vert.hlsl vs_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/shadow_depth.frag.hlsl ps_6_0)
+    compile_hlsl(${SHADER_SRC_DIR}/ssao.frag.hlsl ps_6_0)
 
     add_custom_target(compile_shaders ALL DEPENDS ${COMPILED_SHADERS})
     message(STATUS "  DXC: ${DXC_EXECUTABLE}")
@@ -203,6 +238,18 @@ target_link_libraries(game PRIVATE
     mfd
     SDL3::SDL3
 )
+
+# ============================================================================
+# Boulder Demo (deferred renderer test)
+# ============================================================================
+
+add_executable(boulder_demo
+    src/render/boulder_demo.cpp
+)
+target_link_libraries(boulder_demo PRIVATE deferred_render mfd SDL3::SDL3)
+if(TARGET compile_shaders)
+    add_dependencies(boulder_demo compile_shaders)
+endif()
 
 # ============================================================================
 # Tests (if enabled in engine)

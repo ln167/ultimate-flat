@@ -52,9 +52,9 @@ void solver_substep(SolverState& state, BondSystem& bonds, float dt,
 void merge_new_cells_into_solver(SolverState& state, const VoxelGrid& grid,
                                   const InteractionZone* zone = nullptr);
 
-// Solver-independent force recovery from solved positions.
-// Uses the XPBD constitutive relation: lambda = -C / alpha_tilde
-// This gives the total Lagrange multiplier, not a per-iteration artifact.
-// All solvers MUST call this after their position solve.
-// Reference: Macklin 2016 XPBD, Eq. 7 (total multiplier formulation)
+// Derive bonds.force from the accumulated solver lambda (bonds.lambda).
+// Does NOT overwrite bonds.lambda — reads it and computes force = |lambda| / dt^2.
+// All solvers MUST call this after their position solve to populate bonds.force
+// for fracture decisions. Solvers that persist lambda across substeps (warmstart)
+// can rely on bonds.lambda being preserved through this call.
 void recover_bond_forces(SolverState& state, BondSystem& bonds, float inv_dt2);

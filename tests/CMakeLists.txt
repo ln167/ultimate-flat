@@ -115,3 +115,23 @@ add_executable(solver_fracture_correctness
 target_link_libraries(solver_fracture_correctness PRIVATE
     variant eval mfd engine_core doctest::doctest
 )
+
+# ---- Solver calibration sweep (force × G0 × solver comparison) ----
+add_executable(solver_calibration_sweep
+    test_main.cpp
+    solver_calibration_sweep.cpp
+)
+target_link_libraries(solver_calibration_sweep PRIVATE
+    variant eval mfd engine_core doctest::doctest
+)
+
+# ---- Solver variant audit (targeted correctness tests per engineer review) ----
+# Tests: packed_brick anchor handling, chebyshev convergence traces,
+# hybrid_rigid angular velocity, multi-fragment fracture gate.
+add_executable(solver_variant_audit
+    test_main.cpp
+    solver_variant_audit.cpp
+)
+target_link_libraries(solver_variant_audit PRIVATE
+    variant eval mfd engine_core doctest::doctest
+)

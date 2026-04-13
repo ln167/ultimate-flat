@@ -42,8 +42,8 @@ TEST_CASE("mesh colors differ by material") {
     SimpleMesh mesh;
     extract_surface_mesh(mesh, grid);
     // Stone verts come first (lower coords), check first vertex color is stone-grey
-    // Per-voxel color noise adds ±7.5% variation, so accept a range
-    CHECK(mesh.colors[0] >= 148); CHECK(mesh.colors[0] <= 172); // R (160 ± 12)
-    CHECK(mesh.colors[1] >= 148); CHECK(mesh.colors[1] <= 172); // G (160 ± 12)
-    CHECK(mesh.colors[2] >= 157); CHECK(mesh.colors[2] <= 183); // B (170 ± 13)
+    // Base color (130, 128, 125) with ±10% noise variation
+    CHECK(mesh.colors[0] >= 115); CHECK(mesh.colors[0] <= 145); // R (130 ± 15)
+    CHECK(mesh.colors[1] >= 113); CHECK(mesh.colors[1] <= 143); // G (128 ± 15)
+    CHECK(mesh.colors[2] >= 110); CHECK(mesh.colors[2] <= 140); // B (125 ± 15)
 }

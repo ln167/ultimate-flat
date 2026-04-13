@@ -19,7 +19,8 @@ enum MaterialId : uint8_t {
     MAT_WATER     = 4,
     MAT_SHALE     = 5,  // layered horizontally, breaks along layers
     MAT_SANDSTONE = 6,  // weakly layered, crumbly
-    MAT_COUNT     = 7
+    MAT_METAL     = 7,  // metal plate (PBR: metallic=1, no diffuse, specular only)
+    MAT_COUNT     = 8
 };
 
 struct MaterialDef {
@@ -48,6 +49,7 @@ inline constexpr MaterialDef MATERIAL_TABLE[MAT_COUNT] = {
     {1000.0f,   0.0f,      0.0f,      0.0f,    0.0f, 1.0f, {0,0,0},        1.0f,  YieldMode::PLASTIC},    // WATER (future: MPM)
     {2400.0f,   3e7f,      5e6f,      800.f,   0.5f, 0.3f, {0,1,0},        0.25f, YieldMode::BRITTLE},    // SHALE — brittle along layers
     {2200.0f,   2e7f,      3e6f,      400.f,   0.6f, 0.4f, {0,1,0},        0.6f,  YieldMode::BRITTLE},    // SANDSTONE — brittle, crumbly
+    {7800.0f,   2e11f,     2.5e8f,    50000.f, 0.4f, 0.05f,{0,0,0},        1.0f,  YieldMode::DUCTILE},    // METAL — ductile steel plate
 };
 
 inline const MaterialDef& get_material(MaterialId id) {

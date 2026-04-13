@@ -34,6 +34,42 @@ If something is identified as fundamental, critical, or a core correctness requi
 ### No single-player assumptions
 This game has many units/characters operating independently across the map. Some on-screen, some off-screen, some close together, some far apart. Do NOT assume "near the player = high detail, far away = low detail" or any camera-centric LOD model. Every active unit needs correct physics wherever it is. Design all systems with distributed multi-agent gameplay in mind.
 
+## World Representation Architecture
+
+The world is NOT made of voxels. Voxels are a LOCAL, TEMPORARY representation for physics interaction.
+
+### The three layers
+
+1. **World Layer (persistent):** Shapes, heightmaps, material volumes. "There's a granite cliff here, 50m tall, this profile, with 20% quartz veins." Stored as compact descriptions, NOT as billions of voxel cells. This is what exists on disk and in memory for the whole map.
+
+2. **Voxel Layer (on-demand):** When a worker interacts with the world (pickaxe, dynamite, chisel), a local chunk (~3-6m³) gets voxelized from the world description. Physics runs (XPBD bonds, fracture cascade, ABD). Pieces break off. This layer exists ONLY in active interaction zones and is destroyed when interaction ends.
+
+3. **Fragment Layer (transient):** Broken pieces become rigid body entities. They fly, bounce, settle. When settled, they either merge back into the world description (with damage/modification) or persist as debris.
+
+### Why this matters for every system
+
+Physics, rendering, and world-rep are NOT independent — they're one system:
+- **Breaking a rock** is simultaneously: a physics event (bonds break), a rendering event (exterior texture stays, interior faces appear), and a world-rep event (voxels → fragments → de-voxelize).
+- **Triplanar texturing** works across all three layers because it's world-space projected — the texture doesn't "re-wrap" when a rock splits. Exterior faces keep their exact appearance. Interior faces show fresh material.
+- **LOD** is NOT multi-resolution voxels. The mountain at 500m is a terrain mesh (world layer). Only the 3m³ being quarried has voxel resolution. Nanite-style virtual geometry handles the terrain mesh LOD.
+
+### Shape Authoring (World Layer)
+
+World-layer shapes use **geological operations**, NOT noise displacement. Noise makes blobby asteroids. Real rocks are fracture products shaped by geology.
+
+**Primitives:** slabs/blocks (bedrock), fracture planes (tectonic cuts → flat faces + sharp edges), strata (horizontal sedimentary bands with per-layer materials), erosion (smooth subtract on exposed edges), CSG (union/subtract/intersect).
+
+**Example:** `cliff: slab(20m, 8m) | fracture_planes(3, angle=15°) | strata(granite, shale, sandstone, 2m bands) | weather_edges(0.3m)`
+
+These descriptions are text/data — an agent can generate them. At interaction time, local chunks voxelize from these descriptions and existing physics takes over. Noise is acceptable for organic shapes (trees) but NEVER for rock/stone/cliff geometry.
+
+### Rules
+- NEVER store the entire world as voxels. Voxels are interaction-local.
+- NEVER assume voxel data persists between frames outside active zones.
+- The world description is the source of truth. Voxels are derived from it on demand.
+- Rendering must work on BOTH terrain meshes (world layer) and voxel meshes (interaction layer) using the same material pipeline (triplanar + PBR).
+- NEVER use noise displacement for rock geometry. Use geological operations (fracture planes, strata, erosion).
+
 ## Core Philosophy
 
 Based on Casey Muratori's performance-aware programming approach:
@@ -74,6 +110,7 @@ Read these when you need detailed guidance:
 - `.claude/references/shader-workflow.md` — HLSL→SPIR-V with DXC, CMake integration, binding conventions, example shaders
 - `.claude/references/voxel-meshing-algorithms.md` — Greedy meshing, per-vertex AO, packed formats, fragment lifecycle
 - `.claude/references/voxel-rendering-research.md` — Teardown analysis, instancing perf, RTS-distance fidelity, DOTS/Nanite comparison
+- `.claude/references/deferred-pbr-correctness.md` — **PBR correctness spec**: G-buffer formats, triplanar normals, Cook-Torrance, IBL, tonemapping, gamma pipeline
 - `engine/guides/development/profiling.md` — RDTSC profiling deep dive
 - `engine/guides/development/benchmarking.md` — Google Benchmark tutorial
 
@@ -81,8 +118,12 @@ Read these when you need detailed guidance:
 - **NEVER use SDL_Renderer** for 3D visualization. Use SDL3 GPU API (`SDL_gpu.h`).
 - SDL3 GPU API provides: Vulkan/D3D12/Metal backends, render passes, depth buffer, instanced draw, compute shaders.
 - Shaders: author in HLSL, cross-compile via SDL_shadercross.
-- Voxel fragments: GPU instanced rendering (single draw call for thousands of cubes).
-- At RTS zoom: AO + shadows + color variation = 80% of visual quality. Surface detail is sub-pixel.
+- **Deferred PBR pipeline:** Shadow depth → G-buffer → SSAO → Lighting (with IBL).
+- **IBL is implemented.** Real HDRI equirectangular environment map (`assets/hdri/outdoor.hdr`) with Karis BRDF approximation. Diffuse IBL samples HDRI at normal direction; specular IBL samples HDRI at reflection vector with roughness-based mip LOD. Falls back to analytical sky/ground gradient if HDRI not found. See `.claude/references/deferred-pbr-correctness.md` Section 3b.
+- **Triplanar texturing** for all voxel and terrain surfaces. No UVs. Works on any geometry including fresh fracture faces. Same texture pipeline for world-layer terrain and voxel-layer interaction zones.
+- **Exterior/interior face tagging:** When rock fractures, exterior faces keep weathered texture. Interior faces show fresh material. Per-vertex `exposure` attribute drives shader blending.
+- **Nanite-style virtual geometry** for terrain LOD at distance. Mountains are terrain meshes, not voxels. Cluster-based LOD with automatic simplification. Required for realistic-scale world.
+- **Tonemapping:** ACES Filmic or PBR Neutral. NEVER Reinhard (crushes highlight contrast).
 
 ## Available Skills & Agents
 

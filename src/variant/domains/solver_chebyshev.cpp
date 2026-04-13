@@ -40,13 +40,19 @@
 // that breaks bonds catastrophically. Conservative values essential.
 // Paper uses gamma=0.0025 for tet PBD. We use GS which is better but
 // still needs caution with only 4 iterations per substep.
-// Tuning log:
+// Tuning log (pre-fix, lambda inconsistent — DO NOT TRUST these results):
 //   rho=0.96, gamma=0.95: all bonds break (catastrophic overshoot)
 //   rho=0.80, gamma=0.50: 13.9% frag delta, 2.16x speed, RMS lower — close but DRIFT
 //   rho=0.70, gamma=0.40: target: <10% frag delta while keeping speed gain
-static constexpr float CHEBYSHEV_RHO = 0.70f;
+// Post-fix (lambda reset per-iteration):
+//   Lambda is now consistent with extrapolated positions. Sweep results:
+//   rho=0.80, gamma=1.00: RMS 58μ    (4.6x improvement, 1.15x slower)
+//   rho=0.85, gamma=1.00: RMS 20.7μ  (13x improvement, 1.16x slower) ← OPTIMAL
+//   rho=0.90, gamma=1.00: RMS 36.9μ  (7.3x improvement, 1.16x slower)
+//   rho=0.95, gamma=1.00: RMS 3558μ  (divergent, too aggressive)
+static constexpr float CHEBYSHEV_RHO = 0.85f;
 static constexpr int CHEBYSHEV_SKIP = 1;
-static constexpr float CHEBYSHEV_GAMMA = 0.40f;
+static constexpr float CHEBYSHEV_GAMMA = 1.00f;
 
 // ── Cached buffers for Chebyshev blend (avoid per-substep allocation) ──
 
@@ -146,10 +152,8 @@ void solver_chebyshev_substep(SolverState& state, BondSystem& bonds,
         }
     }
 
-    // 2. Reset lambdas
-    if (bonds.count > 0) {
-        std::memset(bonds.lambda.data(), 0, bonds.count * sizeof(float));
-    }
+    // 2. Lambda is reset per-iteration inside the solve loop (see below).
+    //    Chebyshev extrapolation invalidates accumulated lambda between iterations.
 
     // 3. SOLVE with Chebyshev acceleration
     //
@@ -188,6 +192,16 @@ void solver_chebyshev_substep(SolverState& state, BondSystem& bonds,
                 s_cheb_before_py[i] = state.py[i];
                 s_cheb_before_pz[i] = state.pz[i];
             }
+        }
+
+        // Reset lambda before each GS pass.
+        // Chebyshev extrapolation changes positions between iterations,
+        // making the accumulated lambda inconsistent with the current state.
+        // Each GS pass must solve fresh from the current position configuration.
+        // (Wang 2015 was designed for PBD which has no lambda — this adapts
+        // the method to XPBD by treating each iteration independently.)
+        if (bonds.count > 0) {
+            std::memset(bonds.lambda.data(), 0, bonds.count * sizeof(float));
         }
 
         // GS iteration (produces q_hat in state.px/py/pz)

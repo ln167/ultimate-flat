@@ -1,7 +1,7 @@
 # Papers Index
 
-Reference papers for the physics solver architecture.
-See `docs/solver-theory.md` for how these relate to the 6 optimization axes.
+Reference papers for the engine. Physics solver papers relate to the 6 optimization axes (see `docs/solver-theory.md`).
+Rendering/LOD papers relate to Nanite-style virtual geometry for terrain.
 
 ## Downloaded (PDF in this directory)
 
@@ -29,6 +29,23 @@ See `docs/solver-theory.md` for how these relate to the 6 optimization axes.
 | 09 | CD-MPM: Continuum Damage MPM | 2019 | [ACM](https://dl.acm.org/doi/10.1145/3306346.3322949) | Paywalled PDF |
 | 12 | AVI for Phase-Field Fracture (Jadhav) | 2025 | [Wiley](https://onlinelibrary.wiley.com/doi/10.1002/nme.70025) | Paywalled PDF |
 | 14 | Direct PBD for Stiff Rods (Deul) | — | [physicsbasedanimation.com](https://www.physicsbasedanimation.com) | Need specific URL |
+
+## Rendering / Nanite-Style Virtual Geometry (markdown summaries)
+
+| File | Paper | Year | Topic |
+|---|---|---|---|
+| `nanite_siggraph_2021.md` | A Deep Dive into Nanite Virtualized Geometry (Karis, Stubbe, Wihlidal) | 2021 | Primary Nanite reference — full pipeline |
+| `journey_to_nanite_hpg_2022.md` | Journey to Nanite (Karis) | 2022 | Development history, failed approaches, key decisions |
+| `virtual_geometry_images_karis_2009.md` | Virtual Geometry Images (Karis) | 2009 | Blog post — conceptual seed of Nanite |
+| `geometry_images_gu_2002.md` | Geometry Images (Gu, Gortler, Hoppe) | 2002 | Foundational paper — geometry as 2D arrays |
+| `gpu_driven_rendering_siggraph_2015.md` | GPU-Driven Rendering Pipelines (Haar, Aaltonen) | 2015 | Cluster rendering, GPU culling — Nanite ancestor |
+| `graphics_pipeline_compute_wihlidal_2016.md` | Optimizing the Graphics Pipeline with Compute (Wihlidal) | 2016 | Per-triangle GPU compute culling (Frostbite) |
+| `mesh_shaders_nvidia_2018.md` | Introduction to Turing Mesh Shaders (Kubisch) | 2018 | Meshlet pipeline — hardware cluster rendering |
+| `visibility_buffer_burns_2013.md` | The Visibility Buffer (Burns, Hunt) | 2013 | Minimal visibility buffer for deferred shading |
+| `quadric_error_metrics_garland_1997.md` | Surface Simplification Using Quadric Error Metrics (Garland, Heckbert) | 1997 | QEM mesh simplification — used by all LOD systems |
+| `batched_multi_triangulation_cignoni_2005.md` | Batched Multi Triangulation (Cignoni et al.) | 2005 | DAG of mesh patches — direct Nanite ancestor |
+| `quick_vdr_yoon_2004.md` | Quick-VDR (Yoon, Salomon, Gayle, Manocha) | 2004 | Clustered hierarchy of progressive meshes |
+| `metis_graph_partitioning_karypis_1998.md` | METIS Graph Partitioning (Karypis, Kumar) | 1998 | Graph partitioning — used by Nanite for clustering |
 
 ## Source Code Repositories
 

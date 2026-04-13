@@ -155,12 +155,38 @@ static void build_damage_band(const SolverState& state, const BondSystem& bonds,
                                int hop_distance, std::vector<bool>& in_band) {
     in_band.assign(state.count, false);
 
+    // Seed 1: broken or high-stress bonds (existing criterion)
     for (uint32_t b = 0; b < bonds.count; b++) {
         bool is_damaged = bonds.broken[b] ||
             (bonds.yield_force[b] > 0.0f && bonds.force[b] > 0.5f * bonds.yield_force[b]);
         if (is_damaged) {
             in_band[bonds.cell_a[b]] = true;
             in_band[bonds.cell_b[b]] = true;
+        }
+    }
+
+    // Seed 2: bonds with strain energy above 10% of fracture threshold.
+    // Without this, a pristine block becomes one rigid cluster, C≈0 for all
+    // intra-cluster bonds, and fracture can never initiate. Using energy-based
+    // seeding instead of velocity threshold avoids over-capturing the entire block.
+    constexpr float BAND_SEED_FRAC = 0.1f;
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) continue;
+        uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
+        float dx = state.px[ia] - state.px[ib];
+        float dy = state.py[ia] - state.py[ib];
+        float dz = state.pz[ia] - state.pz[ib];
+        float dist = std::sqrt(dx*dx + dy*dy + dz*dz);
+        float C_val = dist - bonds.rest_distance[b];
+        float k_bond = (bonds.compliance[b] > 1e-30f) ? 1.0f / bonds.compliance[b] : 0.0f;
+        float E_bond = 0.5f * k_bond * C_val * C_val;
+        float yf = bonds.yield_force[b];
+        if (yf > 0.0f && k_bond > 0.0f) {
+            float G_crit = (yf * yf) / (2.0f * k_bond);
+            if (E_bond > BAND_SEED_FRAC * G_crit) {
+                in_band[ia] = true;
+                in_band[ib] = true;
+            }
         }
     }
 
@@ -267,17 +293,40 @@ static std::vector<RigidCluster> find_rigid_clusters(const SolverState& state,
             cluster.inertia_inv = Mat3::identity(); // fallback for degenerate clusters
         }
 
-        // Compute average velocity
-        float avg_vx = 0.0f, avg_vy = 0.0f, avg_vz = 0.0f;
+        // Compute mass-weighted average velocity (linear)
+        float sum_mvx = 0.0f, sum_mvy = 0.0f, sum_mvz = 0.0f;
         for (uint32_t idx : cluster.cell_indices) {
-            avg_vx += state.vx[idx];
-            avg_vy += state.vy[idx];
-            avg_vz += state.vz[idx];
+            float m = (state.inv_mass[idx] > 0.0f) ? (1.0f / state.inv_mass[idx]) : 0.0f;
+            sum_mvx += m * state.vx[idx];
+            sum_mvy += m * state.vy[idx];
+            sum_mvz += m * state.vz[idx];
         }
-        float n = static_cast<float>(cluster.cell_indices.size());
-        cluster.vx = avg_vx / n;
-        cluster.vy = avg_vy / n;
-        cluster.vz = avg_vz / n;
+        cluster.vx = sum_mvx / total_m;
+        cluster.vy = sum_mvy / total_m;
+        cluster.vz = sum_mvz / total_m;
+
+        // Compute angular velocity from cell velocity field.
+        // L = Σ m_i * (r_i × (v_i - v_com))
+        // ω = I^(-1) * L
+        float Lx = 0.0f, Ly = 0.0f, Lz = 0.0f;
+        for (size_t ci = 0; ci < cluster.cell_indices.size(); ci++) {
+            uint32_t idx = cluster.cell_indices[ci];
+            float m = (state.inv_mass[idx] > 0.0f) ? (1.0f / state.inv_mass[idx]) : 0.0f;
+            float rx = cluster.rest_rx[ci];
+            float ry = cluster.rest_ry[ci];
+            float rz = cluster.rest_rz[ci];
+            float rel_vx = state.vx[idx] - cluster.vx;
+            float rel_vy = state.vy[idx] - cluster.vy;
+            float rel_vz = state.vz[idx] - cluster.vz;
+            // L += m * (r × v_rel)
+            float cx, cy, cz;
+            cross(rx, ry, rz, rel_vx, rel_vy, rel_vz, cx, cy, cz);
+            Lx += m * cx;
+            Ly += m * cy;
+            Lz += m * cz;
+        }
+        mat3_mul_vec(cluster.inertia_inv, Lx, Ly, Lz,
+                     cluster.wx, cluster.wy, cluster.wz);
 
         cluster.rotation = hybrid_quat_identity();
 

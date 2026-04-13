@@ -147,6 +147,41 @@ struct VoxelInstance {
 
 100K instances = 2.4 MB. Draw: `DrawIndexedInstanced(36, N, 0, 0, 0)` with shared unit cube.
 
+## Exterior vs Interior Face Classification
+
+When a rock fractures, newly exposed faces look completely different from the original weathered exterior. The mesher must tag each face so the shader can apply the correct material.
+
+### Classification Rule
+
+A face is **exterior** if the adjacent air cell existed BEFORE the current fracture event. A face is **interior** (fresh fracture) if the air cell was created by bond breakage this frame. During mesh extraction:
+
+```cpp
+// For each face between solid cell and air cell:
+bool was_air_before_fracture = (cell.flags & CELL_PRE_EXISTING_AIR);
+uint8_t face_exposure = was_air_before_fracture ? 1 : 0;
+// 1 = exterior (weathered), 0 = interior (fresh fracture)
+```
+
+### Per-Vertex Data
+
+Add `exposure` (uint8, 0 or 1) to the vertex format. The greedy mesher can only merge faces with the same exposure value — exterior faces must not merge with interior faces.
+
+### Why This Matters
+
+Real rock: exterior has thousands of years of weathering (dark patina, smooth, rounded edges, lichen). Interior is freshly broken (light, crystalline, rough grain, sharp edges). This visual contrast is what makes breaking rock satisfying. The shader uses triplanar projection with two different texture sets, blended by the exposure value.
+
+### Material-Specific Interior Looks
+
+| Material | Interior Appearance |
+|----------|-------------------|
+| Stone/granite | Light gray, slight sparkle, crystalline grain |
+| Shale | Flat dark gray, layered striations |
+| Sandstone | Tan/beige, granular, crumbly texture |
+| Copper ore | Greenish-brown with metallic flecks |
+| Wood | Pale grain pattern, fibrous |
+
+All interiors share a "plain" baseline but tinted by material. The exterior weathered look is material-independent (dark, smooth, patina).
+
 ## Fragment Lifecycle Rendering Strategy
 
 ```

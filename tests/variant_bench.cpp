@@ -57,18 +57,17 @@ static void BM_VariantRun(benchmark::State& bm_state, const char* variant_name) 
     }
 }
 
-// ── Normal benchmarks (with fracture) ──
+// ── Production + experimental benchmarks ──
 BENCHMARK_CAPTURE(BM_VariantRun, baseline, "baseline")->Unit(benchmark::kMillisecond);
+BENCHMARK_CAPTURE(BM_VariantRun, baseline_avx2, "baseline_avx2")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, warmstart, "warmstart")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, tgs_20x2, "tgs_20x2")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, tgs_40x1, "tgs_40x1")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, packed_brick, "packed_brick")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, baseline_avx2, "baseline_avx2")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, multigrid, "multigrid")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, hybrid_rigid, "hybrid_rigid")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, abd, "abd")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, chebyshev, "chebyshev")->Unit(benchmark::kMillisecond);
-BENCHMARK_CAPTURE(BM_VariantRun, warmstart_chebyshev, "warmstart_chebyshev")->Unit(benchmark::kMillisecond);
+BENCHMARK_CAPTURE(BM_VariantRun, hybrid_rigid, "hybrid_rigid")->Unit(benchmark::kMillisecond);
+BENCHMARK_CAPTURE(BM_VariantRun, multigrid, "multigrid")->Unit(benchmark::kMillisecond);
+// Archived (slow, kept for reference only)
+BENCHMARK_CAPTURE(BM_VariantRun, packed_brick, "packed_brick")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, pcg_geomg, "pcg_geomg")->Unit(benchmark::kMillisecond);
 BENCHMARK_CAPTURE(BM_VariantRun, mgpbd, "mgpbd")->Unit(benchmark::kMillisecond);
 

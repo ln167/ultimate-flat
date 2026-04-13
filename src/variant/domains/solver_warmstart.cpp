@@ -18,13 +18,6 @@
 // If bond topology changed since our last run, lambdas are stale and must be zeroed.
 static uint32_t s_warmstart_last_topology_version = 0;
 
-// PRIVATE warmstart lambda storage.
-// bonds.lambda is overwritten by recover_bond_forces with the constitutive
-// equilibrium value (-C/alpha_tilde) for force computation. That value has
-// different semantics than the GS accumulated lambda used for warmstarting.
-// This array stores the GS accumulated lambda across substeps/frames.
-static std::vector<float> s_warmstart_lambda;
-
 // Same solve_bonds_range as baseline (shared implementation).
 // Duplicated here to keep each variant self-contained and independently benchmarkable.
 struct WarmSolveCtx {
@@ -125,11 +118,10 @@ void solver_warmstart_substep(SolverState& state, BondSystem& bonds,
         }
     }
 
-    // 2. Warmstarting from PRIVATE lambda storage.
+    // 2. Warmstarting: use bonds.lambda directly (preserved through force recovery).
     //
-    //    bonds.lambda is shared with recover_bond_forces (constitutive relation)
-    //    and has different semantics than the GS accumulated lambda.
-    //    We maintain a private s_warmstart_lambda for the solver's initial guess.
+    //    recover_bond_forces no longer overwrites bonds.lambda, so the accumulated
+    //    GS lambda from the previous substep persists naturally. We just scale it.
     //
     //    If topology changed (bonds broke), zero completely — the old lambdas
     //    correspond to a different constraint configuration.
@@ -137,26 +129,19 @@ void solver_warmstart_substep(SolverState& state, BondSystem& bonds,
     //    beta = 0: equivalent to baseline (cold start every substep)
     //    beta = 1: full warmstart (dangerous for dynamic scenarios)
     //    beta = 0.5-0.8: safe warmstart for most scenarios
-    constexpr float WARMSTART_BETA = 0.1f;
-
-    s_warmstart_lambda.resize(bonds.count, 0.0f);
+    constexpr float WARMSTART_BETA = 0.2f;
 
     if (bonds.topology_version != s_warmstart_last_topology_version) {
         // Topology changed: zero completely
         if (bonds.count > 0) {
-            std::memset(s_warmstart_lambda.data(), 0, bonds.count * sizeof(float));
+            std::memset(bonds.lambda.data(), 0, bonds.count * sizeof(float));
         }
         s_warmstart_last_topology_version = bonds.topology_version;
     } else {
-        // No topology change: scale previous GS lambdas by beta
+        // No topology change: scale previous accumulated lambdas by beta
         for (uint32_t b = 0; b < bonds.count; b++) {
-            s_warmstart_lambda[b] *= WARMSTART_BETA;
+            bonds.lambda[b] *= WARMSTART_BETA;
         }
-    }
-
-    // Copy warmstart initial guess into bonds.lambda for the solver to use
-    if (bonds.count > 0) {
-        std::memcpy(bonds.lambda.data(), s_warmstart_lambda.data(), bonds.count * sizeof(float));
     }
 
     // 3. SOLVE: N iterations x 6 colors
@@ -179,13 +164,9 @@ void solver_warmstart_substep(SolverState& state, BondSystem& bonds,
         }
     }
 
-    // 4. Save GS accumulated lambda into private storage before force recovery.
-    //    recover_bond_forces overwrites bonds.lambda with the constitutive value
-    //    (-C/alpha_tilde). We preserve the GS accumulated lambda separately
-    //    so the next substep's warmstart uses the correct solver state.
-    if (bonds.count > 0) {
-        std::memcpy(s_warmstart_lambda.data(), bonds.lambda.data(), bonds.count * sizeof(float));
-    }
+    // 4. Force recovery: derives bonds.force from accumulated bonds.lambda.
+    //    bonds.lambda is preserved (not overwritten), so it's available for
+    //    warmstarting on the next substep.
     recover_bond_forces(state, bonds, inv_dt2);
 
     // 5. Velocity update

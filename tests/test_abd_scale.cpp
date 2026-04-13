@@ -85,6 +85,7 @@ static ABDScaleResult run_abd_scale_test() {
 
 TEST_CASE("ABD at scale: DOF reduction on 16x16x16 block") {
     register_solver_variants();
+    abd_reset_state(); // clean slate
 
     auto r = run_abd_scale_test();
 
@@ -103,4 +104,14 @@ TEST_CASE("ABD at scale: DOF reduction on 16x16x16 block") {
         CHECK(ratio < 10.0f);
         MESSAGE("broken bond ratio (abd/baseline): ", ratio);
     }
+
+    // Query ABD internal state after the run
+    auto diag = get_abd_diagnostics();
+    MESSAGE("ABD diagnostics: bodies=", diag.body_count,
+            " band_cells=", diag.band_cell_count,
+            " abd_cells=", diag.total_abd_cells,
+            " fallback=", diag.fallback_active,
+            " pending_dissolve=", diag.pending_dissolve_count);
+
+    abd_reset_state(); // cleanup
 }

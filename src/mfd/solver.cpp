@@ -197,24 +197,22 @@ static void solve_bonds_range(void* ctx_ptr, uint32_t local_start, uint32_t loca
     }
 }
 
-void recover_bond_forces(SolverState& state, BondSystem& bonds, float inv_dt2) {
+void recover_bond_forces(SolverState& /*state*/, BondSystem& bonds, float inv_dt2) {
+    // Derive bond forces from the accumulated Lagrange multiplier left by the solver.
+    // All GS-based solvers accumulate lambda via: bonds.lambda[b] += delta_lambda
+    // The physical constraint force is: F = |lambda| / dt^2  [N]
+    //
+    // Previous approach recomputed lambda = -C/alpha_tilde (constitutive relation).
+    // That gives the correct equilibrium value at full convergence, but fails when:
+    //   - ABD bodies are nearly rigid (C→0, so constitutive lambda→0, but real force is nonzero)
+    //   - Warmstart needs the actual solver lambda for its initial guess
+    // Using the accumulated lambda directly preserves the solver's force signal.
     for (uint32_t b = 0; b < bonds.count; b++) {
         if (bonds.broken[b]) {
             bonds.lambda[b] = 0.0f;
             bonds.force[b] = 0.0f;
             continue;
         }
-        uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
-        float dx = state.px[ia] - state.px[ib];
-        float dy = state.py[ia] - state.py[ib];
-        float dz = state.pz[ia] - state.pz[ib];
-        float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-        float C = dist - bonds.rest_distance[b];
-        float alpha_tilde = bonds.compliance[b] * inv_dt2;
-        // Constitutive relation: lambda = -C / alpha_tilde
-        // For very stiff bonds (tiny alpha_tilde), C is also tiny at convergence,
-        // so lambda = -C/alpha_tilde is well-defined and represents the physical force.
-        bonds.lambda[b] = (alpha_tilde > 1e-30f) ? -C / alpha_tilde : 0.0f;
         bonds.force[b] = std::abs(bonds.lambda[b]) * inv_dt2;
     }
 }

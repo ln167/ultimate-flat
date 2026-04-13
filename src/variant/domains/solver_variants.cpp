@@ -9,14 +9,8 @@ static ConfigOverride tgs_20x2_overrides[] = {
     {"num_iterations", ConfigValue::make_int(2)},
 };
 
-static ConfigOverride tgs_40x1_overrides[] = {
-    {"num_substeps",   ConfigValue::make_int(40)},
-    {"num_iterations", ConfigValue::make_int(1)},
-};
-
 void register_solver_variants() {
-    // ── Axis 1: Formulation ──
-    // These change HOW the solver works (algorithm-level).
+    // ── Production Solvers ──
 
     // Baseline XPBD: scalar GS, 10 substeps x 4 iterations
     register_variant({
@@ -24,43 +18,36 @@ void register_solver_variants() {
         nullptr, nullptr, nullptr, nullptr, 0
     });
 
-    // Warmstarting at 4 iterations: same iteration count as baseline, tests convergence quality
+    // AVX2: same baseline XPBD formulation, SIMD backend
+    register_variant({
+        "baseline_avx2", "Baseline XPBD with AVX2 SIMD bond solve (backend: AVX2)",
+        solver_avx2_substep,
+        nullptr, nullptr, nullptr, 0, false
+    });
+
+    // Warmstarting at 4 iterations: same iteration count as baseline
     register_variant({
         "warmstart", "Warmstarted XPBD, 4 iters (formulation: warmstart, same work as baseline)",
         solver_warmstart_substep,
         nullptr, nullptr, nullptr, 0
     });
 
-    // Warmstarting at 2 iterations: the real test — can warmstart halve iteration count?
-    static ConfigOverride warmstart_2iter[] = {
-        {"num_iterations", ConfigValue::make_int(2)},
-    };
-    register_variant({
-        "warmstart_2iter", "Warmstarted XPBD, 2 iters (formulation: warmstart, half work)",
-        solver_warmstart_substep,
-        nullptr, nullptr,
-        warmstart_2iter, 1
-    });
-
-    // TGS schedule: same formulation, different substep/iteration ratio
+    // TGS schedule: 20 substeps x 2 iterations (same total work, different ratio)
     register_variant({
         "tgs_20x2", "20 substeps x 2 iterations (formulation: TGS schedule)",
         nullptr, nullptr, nullptr,
         tgs_20x2_overrides, 2
     });
-    register_variant({
-        "tgs_40x1", "40 substeps x 1 iteration (formulation: TGS schedule)",
-        nullptr, nullptr, nullptr,
-        tgs_40x1_overrides, 2
-    });
 
-    // Multigrid-preconditioned XPBD: V-cycle for long-range convergence
+    // ── Experimental: DOF Reduction ──
+
+    // ABD: affine body dynamics (Lan et al. 2022)
     {
         VariantDef v;
-        v.name = "multigrid";
-        v.description = "Multigrid V-cycle preconditioned XPBD (formulation: multigrid)";
-        v.solver_fn = solver_multigrid_substep;
-        v.experimental = true;
+        v.name = "abd";
+        v.description = "Affine Body Dynamics: 12 DOF intact bulk + XPBD crack band (DOF: ABD)";
+        v.solver_fn = solver_abd_substep;
+        v.experimental = true; // until interface coupling + A_dot reconstruction validated
         register_variant(v);
     }
 
@@ -74,14 +61,37 @@ void register_solver_variants() {
         register_variant(v);
     }
 
-    // ── Axis 2: Data Layout ──
-    // These change WHERE data lives (cache-level).
+    // ── Experimental: Convergence Acceleration ──
 
-    // Packed brick: 8x8x8 bricks with lattice-native bonds + hot/cold split
+    // Chebyshev: extrapolates iteration trajectory (Wang 2015)
+    // 13x better convergence at 4 iters, but changes fracture path (adapted PBD scheme).
+    // Cannot replace iterations for fracture-equivalent physics.
+    {
+        VariantDef v;
+        v.name = "chebyshev";
+        v.description = "Chebyshev semi-iterative acceleration (convergence: Chebyshev, adapted PBD)";
+        v.solver_fn = solver_chebyshev_substep;
+        v.experimental = true; // different fracture path than baseline XPBD
+        register_variant(v);
+    }
+
+    // Multigrid-preconditioned XPBD: V-cycle for long-range convergence
+    {
+        VariantDef v;
+        v.name = "multigrid";
+        v.description = "Multigrid V-cycle preconditioned XPBD (formulation: multigrid)";
+        v.solver_fn = solver_multigrid_substep;
+        v.experimental = true;
+        register_variant(v);
+    }
+
+    // ── Archived: Correct but not production-viable ──
+
+    // Packed brick: correct physics (anchor bug fixed), lowest RMS, but 4.5x slower
     {
         VariantDef v;
         v.name = "packed_brick";
-        v.description = "8x8x8 packed bricks, lattice-native bonds (layout: packed brick)";
+        v.description = "[ARCHIVED] 8x8x8 packed bricks, lattice-native bonds (4.5x slower, no arch path)";
         v.solver_fn = solver_brick_substep;
         v.prepare = brick_prepare;
         v.cleanup = brick_cleanup;
@@ -89,88 +99,48 @@ void register_solver_variants() {
         register_variant(v);
     }
 
-    // ── Axis 3: Backend ──
-    // These change HOW FAST the same math runs (execution-level).
-    // Stack under any formulation. Currently only tested with baseline XPBD.
-
-    // AVX2: same baseline XPBD formulation, SIMD backend
-    register_variant({
-        "baseline_avx2", "Baseline XPBD with AVX2 SIMD bond solve (backend: AVX2)",
-        solver_avx2_substep,
-        nullptr, nullptr, nullptr, 0, false
-    });
-
-    // ── Axis 1 (improved): DOF Reduction ──
-    // The big architectural win: 12 DOF per intact region instead of 3N.
-
-    // ABD: affine body dynamics (Lan et al. 2022)
-    {
-        VariantDef v;
-        v.name = "abd";
-        v.description = "Affine Body Dynamics: 12 DOF intact bulk + XPBD crack band (DOF: ABD)";
-        v.solver_fn = solver_abd_substep;
-        v.experimental = true; // until interface coupling is validated
-        register_variant(v);
-    }
-
-    // ── Axis 4: Convergence Acceleration ──
-    // Same formulation, same constraints, faster convergence per iteration.
-
-    // Chebyshev: extrapolates iteration trajectory (Wang 2015)
-    register_variant({
-        "chebyshev", "Chebyshev semi-iterative acceleration on baseline GS (convergence: Chebyshev)",
-        solver_chebyshev_substep,
-        nullptr, nullptr, nullptr, 0, false
-    });
-
-    // Chebyshev + warmstart: compound acceleration
-    register_variant({
-        "warmstart_chebyshev", "Warmstart + Chebyshev acceleration (convergence: compound)",
-        solver_chebyshev_substep, // uses chebyshev substep (which includes GS)
-        nullptr, nullptr, nullptr, 0, false
-    });
-
-    // ── Axis 3+4: Global Solve + Multigrid Preconditioning ──
-    // The state of the art: reformulate XPBD as a global linear system,
-    // solve with PCG + AMG V-cycle. Fixes low-frequency convergence stalling.
-
-    // PCG + Jacobi (textbook, no multigrid)
+    // PCG + Jacobi (24x slower, no benefit at game scale)
     {
         VariantDef v;
         v.name = "pcg_jacobi";
-        v.description = "PCG + Jacobi preconditioner, lambda-space (textbook PCG)";
+        v.description = "[ARCHIVED] PCG + Jacobi preconditioner (24x slower, no benefit at <10K bonds)";
         v.solver_fn = solver_pcg_jacobi_substep;
-        v.experimental = false;
+        v.experimental = true;
         register_variant(v);
     }
 
-    // PCG + AMG (our lambda-space formulation with algebraic multigrid)
+    // PCG + AMG (12x slower, best RMS, useful only at 100K+ bonds)
     {
         VariantDef v;
         v.name = "pcg_amg";
-        v.description = "PCG + algebraic MG preconditioner, lambda-space (our formulation + AMG)";
+        v.description = "[ARCHIVED] PCG + algebraic MG (12x slower, relevant at 100K+ bonds only)";
         v.solver_fn = solver_pcg_amg_substep;
-        v.experimental = true; // until validated
+        v.experimental = true;
         register_variant(v);
     }
 
-    // PCG + geometric MG (our formulation, not a paper)
+    // PCG + geometric MG (8x slower)
     {
         VariantDef v;
         v.name = "pcg_geomg";
-        v.description = "PCG + geometric MG preconditioner, lambda-space (our formulation, no paper)";
+        v.description = "[ARCHIVED] PCG + geometric MG (8x slower, unvalidated formulation)";
         v.solver_fn = solver_pcg_geomg_substep;
-        v.experimental = true; // unvalidated
+        v.experimental = true;
         register_variant(v);
     }
 
-    // MGPBD: the actual Li 2025 paper (position-space PD + AMG)
+    // MGPBD: Li 2025 (51x slower, high-accuracy offline sim only)
     {
         VariantDef v;
         v.name = "mgpbd";
-        v.description = "Projective Dynamics + AMG global solve (Li 2025, position-space)";
+        v.description = "[ARCHIVED] Projective Dynamics + AMG (51x slower, offline sim only)";
         v.solver_fn = solver_mgpbd_substep;
-        v.experimental = true; // until validated against reference
+        v.experimental = true;
         register_variant(v);
     }
+
+    // ── REMOVED (2026-03-31 engineer review round 3) ──
+    // warmstart_chebyshev: mislabeled, pointed to chebyshev with no warmstart logic
+    // warmstart_2iter: 55.6% fragment delta, marginal value
+    // tgs_40x1: DRIFT, 7.7% fragment delta at 0.28x speed
 }

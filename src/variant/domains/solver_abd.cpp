@@ -85,6 +85,39 @@ static bool invert_symmetric_3x3(const float* a, float* inv) {
     return true;
 }
 
+// ── Reconstruct affine velocity A_dot from cell velocity field ──
+// Least-squares fit: A_dot = N * M^(-1) where
+//   N[row][col] = Σ m_i * dv_row[i] * r_col[i]  (velocity-offset correlation)
+//   M[j][k]     = Σ m_i * r_j[i] * r_k[i]       (offset-offset correlation)
+// This extracts rotation + shear velocity from the per-cell velocity field.
+static void reconstruct_A_dot(AffineBody& body, const SolverState& state) {
+    float N[9] = {}, M[9] = {};
+    for (size_t ci = 0; ci < body.cell_indices.size(); ci++) {
+        uint32_t idx = body.cell_indices[ci];
+        float m = (state.inv_mass[idx] > 0) ? 1.0f / state.inv_mass[idx] : 0;
+        float rx = body.rest_rx[ci], ry = body.rest_ry[ci], rz = body.rest_rz[ci];
+        float dvx = state.vx[idx] - body.vx;
+        float dvy = state.vy[idx] - body.vy;
+        float dvz = state.vz[idx] - body.vz;
+        N[0]+=m*dvx*rx; N[1]+=m*dvx*ry; N[2]+=m*dvx*rz;
+        N[3]+=m*dvy*rx; N[4]+=m*dvy*ry; N[5]+=m*dvy*rz;
+        N[6]+=m*dvz*rx; N[7]+=m*dvz*ry; N[8]+=m*dvz*rz;
+        M[0]+=m*rx*rx; M[1]+=m*rx*ry; M[2]+=m*rx*rz;
+        M[3]+=m*ry*rx; M[4]+=m*ry*ry; M[5]+=m*ry*rz;
+        M[6]+=m*rz*rx; M[7]+=m*rz*ry; M[8]+=m*rz*rz;
+    }
+    float min_M = body.total_mass * 0.05f * 0.05f / 6.0f;
+    M[0] = std::max(M[0], min_M); M[4] = std::max(M[4], min_M); M[8] = std::max(M[8], min_M);
+    float M_inv[9];
+    if (!invert_symmetric_3x3(M, M_inv)) {
+        std::memset(body.A_dot, 0, sizeof(body.A_dot));
+        return;
+    }
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+            body.A_dot[r*3+c] = N[r*3]*M_inv[c] + N[r*3+1]*M_inv[3+c] + N[r*3+2]*M_inv[6+c];
+}
+
 // ── Build ABD body from a set of cells ──
 
 static void build_abd_body(AffineBody& body, const SolverState& state,
@@ -110,9 +143,8 @@ static void build_abd_body(AffineBody& body, const SolverState& state,
     body.py = body.com_rest_y;
     body.pz = body.com_rest_z;
 
-    // Start at identity transform
+    // Start at identity transform (A_dot reconstructed after rest offsets + velocity)
     mat3_identity(body.A);
-    std::memset(body.A_dot, 0, sizeof(body.A_dot));
 
     // Compute rest offsets and inertia tensor
     body.rest_rx.resize(cells.size());
@@ -146,13 +178,18 @@ static void build_abd_body(AffineBody& body, const SolverState& state,
         body.I_inv[1]=body.I_inv[2]=body.I_inv[3]=body.I_inv[5]=body.I_inv[6]=body.I_inv[7] = 0;
     }
 
-    // Compute average velocity
-    float avg_vx = 0, avg_vy = 0, avg_vz = 0;
+    // Compute mass-weighted average velocity (linear COM velocity)
+    float sum_mvx = 0, sum_mvy = 0, sum_mvz = 0;
     for (uint32_t idx : cells) {
-        avg_vx += state.vx[idx]; avg_vy += state.vy[idx]; avg_vz += state.vz[idx];
+        float m = (state.inv_mass[idx] > 0) ? 1.0f / state.inv_mass[idx] : 0;
+        sum_mvx += m * state.vx[idx];
+        sum_mvy += m * state.vy[idx];
+        sum_mvz += m * state.vz[idx];
     }
-    float n = static_cast<float>(cells.size());
-    body.vx = avg_vx / n; body.vy = avg_vy / n; body.vz = avg_vz / n;
+    body.vx = sum_mvx / total; body.vy = sum_mvy / total; body.vz = sum_mvz / total;
+
+    // Reconstruct affine velocity from cell velocity field
+    reconstruct_A_dot(body, state);
 }
 
 // ── Map cell index to world position from ABD body ──
@@ -203,8 +240,11 @@ static float abd_effective_inv_mass(const AffineBody& b, int local_idx,
 
 static void abd_apply_correction(AffineBody& b, int local_idx,
                                   float nx, float ny, float nz, float delta_lambda) {
-    // Translation
+    // Translation: clamped to prevent teleportation from extreme impulses
     float trans = (1.0f / b.total_mass) * delta_lambda;
+    constexpr float MAX_TRANS_PER_CORRECTION = 0.05f; // 1 cell size
+    if (trans > MAX_TRANS_PER_CORRECTION) trans = MAX_TRANS_PER_CORRECTION;
+    if (trans < -MAX_TRANS_PER_CORRECTION) trans = -MAX_TRANS_PER_CORRECTION;
     b.px += nx * trans;
     b.py += ny * trans;
     b.pz += nz * trans;
@@ -220,6 +260,16 @@ static void abd_apply_correction(AffineBody& b, int local_idx,
     float dw_x, dw_y, dw_z;
     mat3_mul_vec3(b.I_inv, rxn_x, rxn_y, rxn_z, dw_x, dw_y, dw_z);
     dw_x *= delta_lambda; dw_y *= delta_lambda; dw_z *= delta_lambda;
+
+    // Clamp angular correction to prevent matrix corruption from extreme impulses.
+    // Large impacts can produce delta_lambda that would rotate the body by several
+    // full revolutions per iteration, destroying the affine matrix.
+    constexpr float MAX_DW = 0.1f; // ~5.7 degrees per correction
+    float dw_mag = std::sqrt(dw_x*dw_x + dw_y*dw_y + dw_z*dw_z);
+    if (dw_mag > MAX_DW) {
+        float scale = MAX_DW / dw_mag;
+        dw_x *= scale; dw_y *= scale; dw_z *= scale;
+    }
 
     // Apply small rotation to A: A += skew(dw) * A
     // skew(w) = [[0,-wz,wy],[wz,0,-wx],[-wy,wx,0]]
@@ -320,6 +370,53 @@ static std::vector<int> s_abd_cell_local;
 static std::vector<bool> s_abd_in_band;
 static bool s_abd_fallback = false;
 
+// ── Interface coupling: pending dissolutions ──
+// Cells marked for dissolution move from ABD body to band on next rebuild.
+// This enables crack propagation into ABD regions: the band grows one layer
+// per substep as interface forces exceed the dissolution threshold.
+static std::vector<uint32_t> s_abd_pending_dissolve;
+static bool s_abd_needs_dissolve = false;
+
+// ── ABD test mode ──
+// When testing ABD, the fallback and velocity seeding mask the real behavior.
+// These flags let tests force ABD to actually run as ABD.
+static bool s_abd_test_no_fallback = false;
+static bool s_abd_test_no_vel_seeding = false;
+
+// ── ABD state management (for testing) ──
+
+void abd_set_test_mode(bool disable_fallback, bool disable_velocity_seeding) {
+    s_abd_test_no_fallback = disable_fallback;
+    s_abd_test_no_vel_seeding = disable_velocity_seeding;
+}
+
+void abd_reset_state() {
+    s_abd_topology_ver = UINT32_MAX;
+    s_abd_bodies.clear();
+    s_abd_cell_body.clear();
+    s_abd_cell_local.clear();
+    s_abd_in_band.clear();
+    s_abd_fallback = false;
+    s_abd_pending_dissolve.clear();
+    s_abd_needs_dissolve = false;
+}
+
+ABDDiagnostics get_abd_diagnostics() {
+    ABDDiagnostics d;
+    d.body_count = static_cast<uint32_t>(s_abd_bodies.size());
+    d.fallback_active = s_abd_fallback;
+    d.pending_dissolve_count = static_cast<uint32_t>(s_abd_pending_dissolve.size());
+    d.band_cell_count = 0;
+    d.total_abd_cells = 0;
+    for (const auto& b : s_abd_bodies) {
+        d.total_abd_cells += static_cast<uint32_t>(b.cell_indices.size());
+    }
+    for (size_t i = 0; i < s_abd_in_band.size(); i++) {
+        if (s_abd_in_band[i]) d.band_cell_count++;
+    }
+    return d;
+}
+
 // ── ABD solver substep ──
 
 void solver_abd_substep(SolverState& state, BondSystem& bonds,
@@ -336,14 +433,15 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         return;
     }
 
-    // Rebuild when topology changes OR when a new simulation starts.
+    // Rebuild when topology changes, new simulation starts, OR cells dissolved.
     // Detect new simulation by checking if state.count changed (different grid dim)
     // or if topology_version went backwards (new sim starts at low version).
     bool need_rebuild = (bonds.topology_version != s_abd_topology_ver) ||
                         s_abd_cell_body.size() != state.count ||
-                        bonds.topology_version < s_abd_topology_ver;
+                        bonds.topology_version < s_abd_topology_ver ||
+                        s_abd_needs_dissolve;
 
-    if (s_abd_fallback && !need_rebuild) {
+    if (s_abd_fallback && !s_abd_test_no_fallback && !need_rebuild) {
         // Still in fallback mode from previous substep
         solver_substep(state, bonds, dt, num_iterations, workers, use_simd);
         return;
@@ -366,13 +464,21 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
                 b.py = my / b.total_mass;
                 b.pz = mz / b.total_mass;
             }
-            // Velocity from cell average
-            float avg_vx = 0, avg_vy = 0, avg_vz = 0;
-            for (uint32_t idx : b.cell_indices) {
-                avg_vx += state.vx[idx]; avg_vy += state.vy[idx]; avg_vz += state.vz[idx];
+            // Mass-weighted velocity + affine velocity reconstruction
+            float sum_mvx = 0, sum_mvy = 0, sum_mvz = 0;
+            for (size_t ci = 0; ci < b.cell_indices.size(); ci++) {
+                uint32_t idx = b.cell_indices[ci];
+                float m_cell = (state.inv_mass[idx] > 0) ? 1.0f / state.inv_mass[idx] : 0;
+                sum_mvx += m_cell * state.vx[idx];
+                sum_mvy += m_cell * state.vy[idx];
+                sum_mvz += m_cell * state.vz[idx];
             }
-            float n = static_cast<float>(b.cell_indices.size());
-            b.vx = avg_vx / n; b.vy = avg_vy / n; b.vz = avg_vz / n;
+            if (b.total_mass > 0) {
+                b.vx = sum_mvx / b.total_mass;
+                b.vy = sum_mvy / b.total_mass;
+                b.vz = sum_mvz / b.total_mass;
+            }
+            reconstruct_A_dot(b, state);
         }
         goto do_substep; // skip rebuild, jump to solve
     }
@@ -382,28 +488,52 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
     s_abd_fallback = false;
 
     // ── 1. Identify crack band ──
-    // Band includes: broken bonds, high-stress bonds, AND high-velocity cells
-    // (impact sites have high velocity before any bonds break).
+    bool dissolution_rebuild = s_abd_needs_dissolve;
     std::vector<bool> in_band(state.count, false);
 
-    // Seed from broken/high-stress bonds
-    for (uint32_t b = 0; b < bonds.count; b++) {
-        bool damaged = bonds.broken[b] ||
-            (bonds.yield_force[b] > 0 && bonds.force[b] > 0.5f * bonds.yield_force[b]);
-        if (damaged) {
-            in_band[bonds.cell_a[b]] = true;
-            in_band[bonds.cell_b[b]] = true;
+    if (dissolution_rebuild) {
+        // For dissolution rebuilds: start from previous band + dissolved cells.
+        // Don't re-seed from stress/velocity — the previous band was correct,
+        // and post-solve stress values would seed the entire active region.
+        if (s_abd_in_band.size() == in_band.size()) {
+            in_band = s_abd_in_band;
         }
-    }
+        for (uint32_t idx : s_abd_pending_dissolve) {
+            if (idx < in_band.size()) in_band[idx] = true;
+        }
+        s_abd_pending_dissolve.clear();
+        s_abd_needs_dissolve = false;
+    } else {
+        // Fresh classification: seed from broken bonds, high-stress bonds,
+        // and high-strain-energy bonds (catches loading before first solve).
+        constexpr float BAND_SEED_FRAC = 0.1f; // seed at 10% of fracture energy
+        for (uint32_t b = 0; b < bonds.count; b++) {
+            bool seed = bonds.broken[b] ||
+                (bonds.yield_force[b] > 0 && bonds.force[b] > 0.5f * bonds.yield_force[b]);
 
-    // Seed from high-velocity cells (impact sites)
-    // Velocity threshold: cells moving significantly faster than their neighbors
-    float vel_threshold = 0.5f; // m/s — anything moving this fast is being hit
-    for (uint32_t a = 0; a < state.active_count; a++) {
-        uint32_t i = state.active_cells[a];
-        float v2 = state.vx[i]*state.vx[i] + state.vy[i]*state.vy[i] + state.vz[i]*state.vz[i];
-        if (v2 > vel_threshold * vel_threshold) {
-            in_band[i] = true;
+            // Also check position-based strain energy — catches first-substep loading
+            // from applied forces (velocity has already been integrated into positions
+            // by the simulation's apply_force mechanism, even before the solver predict).
+            if (!seed && !s_abd_test_no_vel_seeding) {
+                uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
+                float dx = state.px[ia] - state.px[ib];
+                float dy = state.py[ia] - state.py[ib];
+                float dz = state.pz[ia] - state.pz[ib];
+                float dist = std::sqrt(dx*dx + dy*dy + dz*dz);
+                float C_val = dist - bonds.rest_distance[b];
+                float k_bond = (bonds.compliance[b] > 1e-30f) ? 1.0f / bonds.compliance[b] : 0.0f;
+                float E_bond = 0.5f * k_bond * C_val * C_val;
+                float yf = bonds.yield_force[b];
+                if (yf > 0.0f && k_bond > 0.0f) {
+                    float G_crit = (yf * yf) / (2.0f * k_bond);
+                    if (E_bond > BAND_SEED_FRAC * G_crit) seed = true;
+                }
+            }
+
+            if (seed) {
+                in_band[bonds.cell_a[b]] = true;
+                in_band[bonds.cell_b[b]] = true;
+            }
         }
     }
 
@@ -430,8 +560,12 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         }
         return;
     }
-    // Expand by 2 hops
-    for (int hop = 0; hop < 2; hop++) {
+    // Expand by 2 hops (only on initial classification, not dissolution rebuilds)
+    // Dissolution rebuilds already have the correct band boundary from the
+    // previous classification + dissolved cells. Expanding would grow the band
+    // excessively, triggering the >80% fallback.
+    int hop_count = dissolution_rebuild ? 0 : 2;
+    for (int hop = 0; hop < hop_count; hop++) {
         std::vector<bool> expanded = in_band;
         for (uint32_t b = 0; b < bonds.count; b++) {
             if (bonds.broken[b]) continue;
@@ -449,7 +583,9 @@ void solver_abd_substep(SolverState& state, BondSystem& bonds,
         if (in_band[state.active_cells[a]]) band_count++;
 
     // If >80% is band, ABD doesn't help — fall back to baseline
-    if (static_cast<float>(band_count) > 0.8f * static_cast<float>(state.active_count)) {
+    // (unless test mode disables fallback to force ABD path)
+    if (!s_abd_test_no_fallback &&
+        static_cast<float>(band_count) > 0.8f * static_cast<float>(state.active_count)) {
         s_abd_fallback = true;
         solver_substep(state, bonds, dt, num_iterations, workers, use_simd);
         return;
@@ -664,27 +800,65 @@ do_substep:
     }
 
     // ── 6. Force recovery ──
-    // For band-only bonds: constitutive recovery works (same as baseline).
-    // For interface bonds (one endpoint in ABD body): the constitutive
-    // relation lambda = -C/alpha_tilde gives ~0 because the ABD body
-    // is nearly rigid (C→0). But the REAL transmitted force is in the
-    // accumulated solver lambda. Save interface lambdas before recovery
-    // overwrites them, then restore.
-    std::vector<float> saved_lambda(bonds.count);
-    if (bonds.count > 0)
-        std::memcpy(saved_lambda.data(), bonds.lambda.data(), bonds.count * sizeof(float));
-
+    // recover_bond_forces reads accumulated bonds.lambda and derives bonds.force.
+    // bonds.lambda is preserved (not overwritten), so interface bond forces
+    // from ABD constraint projection are correctly reflected. No save/restore needed.
     recover_bond_forces(state, bonds, inv_dt2);
 
-    // Restore accumulated lambda for interface bonds (at least one ABD endpoint)
-    for (uint32_t b = 0; b < bonds.count; b++) {
-        if (bonds.broken[b]) continue;
-        uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
-        bool a_abd = (ia < cell_body.size() && cell_body[ia] >= 0);
-        bool b_abd = (ib < cell_body.size() && cell_body[ib] >= 0);
-        if (a_abd || b_abd) {
-            bonds.lambda[b] = saved_lambda[b];
-            bonds.force[b] = std::abs(saved_lambda[b]) * inv_dt2;
+    // ── 6b. Interface coupling: energy-based dissolution ──
+    // Scan ALL bonds touching ABD body cells. If bond strain energy reaches
+    // a fraction of the fracture threshold, dissolve that cell into the band.
+    //
+    // Previous approach used bonds.force (from accumulated lambda), but large
+    // ABD bodies have high inertia → low lambda at interface → dissolution
+    // never triggered. Using position-based energy (same as BRITTLE fracture)
+    // makes dissolution independent of body mass.
+    //
+    // E_bond = 0.5 * k * C^2, dissolve when E_bond > DISSOLUTION_FRAC * G_crit
+    // where G_crit = yield_force^2 / (2 * k) (derived from F_yield = sqrt(2*G0*E*cs^3))
+    {
+        constexpr float DISSOLUTION_FRAC = 0.3f; // dissolve at 30% of fracture energy
+        for (uint32_t b = 0; b < bonds.count; b++) {
+            if (bonds.broken[b]) continue;
+
+            uint32_t ia = bonds.cell_a[b], ib = bonds.cell_b[b];
+            bool a_abd = (ia < cell_body.size() && cell_body[ia] >= 0);
+            bool b_abd = (ib < cell_body.size() && cell_body[ib] >= 0);
+            bool a_band = (ia < in_band.size() && in_band[ia]);
+            bool b_band = (ib < in_band.size() && in_band[ib]);
+
+            // Only check bonds at ABD-band interface or within ABD bodies
+            if (!a_abd && !b_abd) continue;
+
+            // Compute bond strain energy from current positions
+            float dx = state.px[ia] - state.px[ib];
+            float dy = state.py[ia] - state.py[ib];
+            float dz = state.pz[ia] - state.pz[ib];
+            float dist = std::sqrt(dx*dx + dy*dy + dz*dz);
+            float C = dist - bonds.rest_distance[b];
+            float k_bond = (bonds.compliance[b] > 1e-30f) ? 1.0f / bonds.compliance[b] : 0.0f;
+            float E_bond = 0.5f * k_bond * C * C;
+
+            // Fracture energy threshold: G_crit = yield_force^2 / (2 * k)
+            // This gives us the same energy threshold as BRITTLE fracture
+            // without needing access to material G0 or cell_size directly.
+            float yf = bonds.yield_force[b];
+            if (yf <= 0.0f) continue;
+            float G_crit = (yf * yf) / (2.0f * k_bond);
+            if (G_crit <= 0.0f) continue;
+
+            if (E_bond < DISSOLUTION_FRAC * G_crit) continue;
+
+            // Dissolve the ABD cell(s) into the band
+            if (a_abd && (b_band || b_abd)) {
+                s_abd_pending_dissolve.push_back(ia);
+            }
+            if (b_abd && (a_band || a_abd)) {
+                s_abd_pending_dissolve.push_back(ib);
+            }
+        }
+        if (!s_abd_pending_dissolve.empty()) {
+            s_abd_needs_dissolve = true;
         }
     }
 

@@ -237,7 +237,8 @@ void Simulation::step(float dt) {
                 float k_bond = (bonds.compliance[b] > 1e-30f) ? 1.0f / bonds.compliance[b] : 0.0f;
                 float E_bond = 0.5f * k_bond * C * C;
 
-                float G0 = std::min(mat_a.fracture_energy, mat_b.fracture_energy);
+                float G0 = (config.g0_override > 0.0f) ? config.g0_override
+                         : std::min(mat_a.fracture_energy, mat_b.fracture_energy);
                 float cs = config.cell_size;
                 float G_critical = G0 * cs * cs;
 

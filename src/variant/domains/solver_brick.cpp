@@ -149,6 +149,23 @@ static void build_bricks_from_solver(BrickDomain& domain,
         }
     }
 
+    // Mark static anchor cells referenced by intact bonds as occupied.
+    // Static cells (inv_mass=0) have valid positions and must participate in
+    // the XPBD solve as immovable endpoints.
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) continue;
+        auto mark_occupied = [&](uint32_t idx) {
+            int gx = idx % grid_dim, gy = (idx / grid_dim) % grid_dim, gz = idx / (grid_dim * grid_dim);
+            int bx = gx / BRICK_DIM, by = gy / BRICK_DIM, bz = gz / BRICK_DIM;
+            int lx = gx % BRICK_DIM, ly = gy % BRICK_DIM, lz = gz % BRICK_DIM;
+            int local_idx = lx + ly * BRICK_DIM + lz * BRICK_DIM * BRICK_DIM;
+            int bi = domain.brick_index(bx, by, bz);
+            domain.bricks[bi].set_occupied(local_idx);
+        };
+        mark_occupied(bonds.cell_a[b]);
+        mark_occupied(bonds.cell_b[b]);
+    }
+
     // Build lattice-native bonds from global bond data
     // Map global bonds to per-brick axis bonds
     for (uint32_t b = 0; b < bonds.count; b++) {
@@ -188,6 +205,7 @@ static void writeback_bricks(const BrickDomain& domain,
         const auto& brick = domain.bricks[bi];
         for (int local_idx = 0; local_idx < BRICK_CELLS; local_idx++) {
             if (!brick.is_occupied(local_idx)) continue;
+            if (brick.inv_mass[local_idx] <= 0.0f) continue; // static anchor: unchanged
 
             int lx = local_idx % BRICK_DIM;
             int ly = (local_idx / BRICK_DIM) % BRICK_DIM;
@@ -352,9 +370,8 @@ static void copy_state_to_bricks(BrickDomain& domain,
         std::memset(b.occupancy, 0, sizeof(b.occupancy));
     }
 
-    // Copy positions/velocities/inv_mass into bricks
-    for (uint32_t a = 0; a < state.active_count; a++) {
-        uint32_t idx = state.active_cells[a];
+    // Helper: copy a global cell into its brick and mark occupied
+    auto copy_cell_to_brick = [&](uint32_t idx) {
         int gx = idx % grid_dim;
         int gy = (idx / grid_dim) % grid_dim;
         int gz = idx / (grid_dim * grid_dim);
@@ -362,9 +379,10 @@ static void copy_state_to_bricks(BrickDomain& domain,
         int lx = gx % BRICK_DIM, ly = gy % BRICK_DIM, lz = gz % BRICK_DIM;
         int local_idx = lx + ly * BRICK_DIM + lz * BRICK_DIM * BRICK_DIM;
         int bi = domain.brick_index(bxi, byi, bzi);
-        if (bi < 0 || bi >= static_cast<int>(domain.bricks.size())) continue;
+        if (bi < 0 || bi >= static_cast<int>(domain.bricks.size())) return;
 
         auto& brick = domain.bricks[bi];
+        if (brick.is_occupied(local_idx)) return; // already copied
         brick.px[local_idx] = state.px[idx];
         brick.py[local_idx] = state.py[idx];
         brick.pz[local_idx] = state.pz[idx];
@@ -373,6 +391,21 @@ static void copy_state_to_bricks(BrickDomain& domain,
         brick.vz[local_idx] = state.vz[idx];
         brick.inv_mass[local_idx] = state.inv_mass[idx];
         brick.set_occupied(local_idx);
+    };
+
+    // Copy dynamic cells (active_cells = inv_mass > 0)
+    for (uint32_t a = 0; a < state.active_count; a++) {
+        copy_cell_to_brick(state.active_cells[a]);
+    }
+
+    // Copy static anchor cells referenced by bonds.
+    // Static cells (inv_mass=0) have valid positions and must participate in
+    // the XPBD solve as immovable endpoints — they apply corrections to their
+    // dynamic neighbors. Without this, bonds to static anchors are silently dropped.
+    for (uint32_t b = 0; b < bonds.count; b++) {
+        if (bonds.broken[b]) continue;
+        copy_cell_to_brick(bonds.cell_a[b]);
+        copy_cell_to_brick(bonds.cell_b[b]);
     }
 
     // Copy bond data into brick-local axis bond arrays
@@ -439,11 +472,12 @@ void solver_brick_substep(SolverState& state, BondSystem& bonds,
         copy_state_to_bricks(domain, state, bonds, grid_dim);
     }
 
-    // 1. PREDICT on bricks
+    // 1. PREDICT on bricks (dynamic cells only — static anchors don't move)
     float neg_g_dt = -9.81f * dt;
     for (auto& brick : domain.bricks) {
         for (int i = 0; i < BRICK_CELLS; i++) {
             if (!brick.is_occupied(i)) continue;
+            if (brick.inv_mass[i] <= 0.0f) continue; // static anchor
             brick.prev_px[i] = brick.px[i];
             brick.prev_py[i] = brick.py[i];
             brick.prev_pz[i] = brick.pz[i];
@@ -557,11 +591,12 @@ void solver_brick_substep(SolverState& state, BondSystem& bonds,
         }
     }
 
-    // 5. Velocity update on bricks
+    // 5. Velocity update on bricks (dynamic cells only)
     float inv_dt = 1.0f / dt;
     for (auto& brick : domain.bricks) {
         for (int i = 0; i < BRICK_CELLS; i++) {
             if (!brick.is_occupied(i)) continue;
+            if (brick.inv_mass[i] <= 0.0f) continue; // static anchor
             brick.vx[i] = (brick.px[i] - brick.prev_px[i]) * inv_dt;
             brick.vy[i] = (brick.py[i] - brick.prev_py[i]) * inv_dt;
             brick.vz[i] = (brick.pz[i] - brick.prev_pz[i]) * inv_dt;

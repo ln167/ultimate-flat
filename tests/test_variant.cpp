@@ -172,35 +172,43 @@ TEST_CASE("variant classification: production vs experimental") {
     const VariantDef* baseline = find_variant("baseline");
     const VariantDef* warmstart = find_variant("warmstart");
     const VariantDef* tgs20 = find_variant("tgs_20x2");
-    const VariantDef* tgs40 = find_variant("tgs_40x1");
     const VariantDef* avx2 = find_variant("baseline_avx2");
     CHECK(baseline != nullptr);
     CHECK(warmstart != nullptr);
     CHECK(tgs20 != nullptr);
-    CHECK(tgs40 != nullptr);
     CHECK(avx2 != nullptr);
 
-    // Production variants must NOT be experimental
     if (baseline) CHECK(baseline->experimental == false);
     if (warmstart) CHECK(warmstart->experimental == false);
     if (tgs20) CHECK(tgs20->experimental == false);
-    if (tgs40) CHECK(tgs40->experimental == false);
     if (avx2) CHECK(avx2->experimental == false);
 
     // Experimental variants: exist and ARE experimental
     const VariantDef* brick = find_variant("packed_brick");
     const VariantDef* mg = find_variant("multigrid");
     const VariantDef* hybrid = find_variant("hybrid_rigid");
+    const VariantDef* abd = find_variant("abd");
+    const VariantDef* cheb = find_variant("chebyshev");
     CHECK(brick != nullptr);
     CHECK(mg != nullptr);
     CHECK(hybrid != nullptr);
+    CHECK(abd != nullptr);
+    CHECK(cheb != nullptr);
 
     if (brick) CHECK(brick->experimental == true);
     if (mg) CHECK(mg->experimental == true);
     if (hybrid) CHECK(hybrid->experimental == true);
+    if (abd) CHECK(abd->experimental == true);
+    if (cheb) CHECK(cheb->experimental == true);
 
-    MESSAGE("production: baseline, warmstart, tgs_20x2, tgs_40x1, avx2");
-    MESSAGE("experimental: packed_brick, multigrid, hybrid_rigid");
+    // Removed variants must NOT exist
+    CHECK(find_variant("warmstart_chebyshev") == nullptr);
+    CHECK(find_variant("warmstart_2iter") == nullptr);
+    CHECK(find_variant("tgs_40x1") == nullptr);
+
+    MESSAGE("production: baseline, warmstart, tgs_20x2, avx2");
+    MESSAGE("experimental: abd, chebyshev, hybrid_rigid, multigrid, packed_brick");
+    MESSAGE("archived: pcg_jacobi, pcg_amg, pcg_geomg, mgpbd");
 }
 
 TEST_CASE("baseline-relative gates: detect physics drift") {
